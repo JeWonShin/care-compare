@@ -258,7 +258,7 @@ footer p{margin:0 0 10px;}
 SITE_NAME = "요양비교"
 # 문의 이메일. None이면 소개 페이지의 문의 안내로 연결된다.
 # 예: Cloudflare Email Routing으로 contact@yoyangcompare.com을 만들어 개인 메일로 전달.
-CONTACT_EMAIL = None
+CONTACT_EMAIL = "contact@yoyangcompare.com"  # Cloudflare Email Routing → 개인 메일로 전달(개인 주소 비공개)
 
 
 OG_IMAGE = "og-image.png"  # assets/og-image.png를 dist 루트로 복사. 원본 HTML: assets/og-image.html

@@ -9,6 +9,7 @@
 
 | 날짜 | 유형 | 제목 | 범용 |
 |---|---|---|---|
+| 2026-11-29 | 결정 | [문의 채널 개설(Email Routing)](2026-11-29-contact-email-routing.md) | 예 |
 | 2026-11-29 | 개선 | ["실시간" 과장 수정, 공유 미리보기(OG) 추가](2026-11-29-honest-freshness-and-og-tags.md) | 예 |
 | 2026-11-29 | 결정 | [자동 배포 앞에 데이터 검증 게이트](2026-11-29-validate-before-auto-deploy.md) | 예 |
 | 2026-11-28 | 장애 | [데이터 커밋 후 자동 배포 안 됨(GITHUB_TOKEN)](2026-11-28-auto-deploy-not-triggered.md) | 예 |

@@ -59,9 +59,9 @@ generate_site.py         → dist/ (실제 배포되는 정적 HTML 전체)
 - 저장소는 Public(GitHub Pages가 개인 계정 Private 저장소에서 유료 플랜 없이 비활성화되는 제약 때문). 코드에 시크릿 없음, API 키는 Actions secrets(`DATA_GO_KR_API_KEY`)에만 있음 — 공개해도 안전.
 - 워크플로 파일(`.github/workflows/*.yml`)을 push하려면 PAT에 `workflow` scope 필요(`repo`만으로는 거부됨).
 - Settings → Actions → General → Actions permissions가 "Disable actions"로 돼 있으면 어떤 워크플로도 안 돌아감 — "Allow all actions and reusable workflows"로 설정+저장 필요.
+- 문의 메일: `contact@yoyangcompare.com` (Cloudflare Email Routing → 운영자 개인 메일로 전달, 수신 전용). `generate_site.py`의 `CONTACT_EMAIL` 한 곳에서 바닥글·소개·개인정보처리방침에 반영. 개인 메일 주소는 사이트·저장소에 쓰지 않는다.
 - 커스텀 도메인 확정: `yoyangcompare.com` (Cloudflare Registrar에서 구매, DNS는 Cloudflare에서 'DNS 전용'(회색 구름)으로 GitHub Pages를 가리킴). `generate_site.py`의 `SITE_URL`에 반영됨. 도메인을 바꾸면 이 상수만 바꾸고 재배포.
 
 ## 아직 미정/보류
 - 수집 축소·검증·`workflow_run` 자동배포 적용 후 첫 실행 결과(소요 시간, 자동 배포 연결) 모니터링 필요.
-- 문의 이메일 미정 — `generate_site.py`의 `CONTACT_EMAIL`이 `None`이면 소개 페이지에 "준비 중"으로 표시됨. 정해지면 상수만 채우면 바닥글·소개·개인정보처리방침에 자동 반영.
 - 애드센스·방문 통계 등 쿠키를 쓰는 도구를 넣기 전에 `privacy_body()`의 쿠키 항목과 `PRIVACY_EFFECTIVE_DATE`를 먼저 갱신할 것(현재 방침은 "쿠키 미사용"으로 명시돼 있음).
