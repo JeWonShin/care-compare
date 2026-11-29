@@ -42,6 +42,9 @@ jobs:
         run: python3 build_data.py
       - name: Generate static site
         run: python3 generate_site.py
+      # 광고·중립성 규칙 위반(시설 목록 페이지에 광고, 맞춤 광고 설정 누락 등)이 있으면 배포하지 않는다.
+      - name: Check ad & neutrality rules
+        run: python3 check_ad_policy.py
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

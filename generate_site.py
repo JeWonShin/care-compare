@@ -27,6 +27,8 @@ from pathlib import Path
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 
+from guides import get_guides, UPDATED as GUIDES_UPDATED, DISCLAIMER as GUIDE_DISCLAIMER
+
 BASE = Path(__file__).parent
 SITE_DATA = BASE / "site" / "data.json"
 DIST = BASE / "dist"
@@ -76,6 +78,9 @@ def fmt_won(n):
 def fmt_manwon(n):
     """313,800 -> '31만' (숫자 카드용 짧은 표기)."""
     return f"{round(n / 10000):,}만"
+
+
+GUIDES = get_guides(calc_monthly_copay, fmt_won)
 
 
 def load_data():
@@ -253,6 +258,26 @@ footer p{margin:0 0 10px;}
 .gulist a{display:block;text-align:center;background:#fff;border:1px solid var(--border);border-radius:10px;padding:10px 6px;font-size:13px;color:var(--ink);text-decoration:none;}
 .gulist a:hover{border-color:var(--accent);color:var(--accent);}
 .backlink{display:inline-block;margin:18px 0 0;font-size:13px;color:var(--accent);text-decoration:none;}
+.article h2{font-size:18px;margin:32px 0 10px;}
+.article p,.article li{font-size:15px;line-height:1.75;}
+.article ul,.article ol{padding-left:22px;margin:8px 0;}
+.article li{margin-bottom:6px;}
+.byline{color:var(--muted);font-size:13px;margin:0 0 18px;}
+.tbl{overflow-x:auto;margin:12px 0;}
+.tbl table{border-collapse:collapse;width:100%;font-size:14px;}
+.tbl th,.tbl td{border:1px solid var(--border);padding:8px 8px;text-align:left;vertical-align:top;font-size:13.5px;}
+.tbl th{background:var(--accent-soft);}
+.cta{background:var(--accent-soft);border-radius:12px;padding:16px 18px;margin:24px 0;}
+.cta p{margin:0 0 10px;}
+.cta a{display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:9px 18px;font-size:15px;text-decoration:none;}
+.guide-links ul{list-style:none;padding:0;margin:8px 0;}
+.guide-links li{padding:10px 0;border-bottom:1px solid var(--border);font-size:15px;}
+.guide-links a{color:var(--accent);font-weight:600;text-decoration:none;}
+.sources{margin-top:28px;font-size:13px;}
+.sources li{margin-bottom:4px;}
+.ad{margin:28px 0;min-height:250px;}
+.ad-label{font-size:11px;color:var(--muted);margin-bottom:4px;}
+.ad:has(ins[data-ad-status="unfilled"]){display:none;}
 """
 
 SITE_NAME = "요양비교"
@@ -266,10 +291,61 @@ CONTACT_EMAIL = "contact@yoyangcompare.com"  # Cloudflare Email Routing → 개�
 NAVER_SITE_VERIFICATION = "58930e369aede144277a7bf6d0d1192d07f0eadf"
 GOOGLE_SITE_VERIFICATION = None
 
+# ---- 광고(애드센스) ----------------------------------------------------------------------
+# 승인 전에는 모두 None → 사이트에 광고 관련 코드·쿠키가 전혀 나가지 않는다.
+# 승인 후 순서: ① ADSENSE_CLIENT(예: "ca-pub-0000000000000000")와 PRIVACY_ADS_EFFECTIVE_DATE를 채워 배포
+#   (개인정보처리방침 광고 문구·meta·ads.txt가 켜짐) → ② 수동 광고 단위를 만든 뒤 ADSENSE_SLOT_GUIDE를 채움.
+# 규칙은 docs/compliance/ads-and-neutrality.md. check_ad_policy.py가 배포 때마다 검사한다.
+ADSENSE_CLIENT = None
+ADSENSE_SLOT_GUIDE = None
+PRIVACY_ADS_EFFECTIVE_DATE = None
+# 광고를 허용하는 페이지 유형. 시설 목록·계산기·전화/지도 링크가 있는 페이지는 절대 넣지 않는다.
+AD_PAGE_TYPES = {"guide"}
+
+
+def ads_on():
+    """광고 계정이 연결됐는가(meta·ads.txt·방침 문구·광고 스크립트 로드)."""
+    return bool(ADSENSE_CLIENT)
+
+
+def ads_slots_on():
+    """실제 광고 단위를 출력하는가."""
+    return bool(ADSENSE_CLIENT and ADSENSE_SLOT_GUIDE)
+
+
+def ad_head(page_type):
+    """광고 스크립트는 허용된 페이지 유형에만 싣는다(기관 목록 페이지엔 광고 쿠키 코드가 없게).
+
+    이 사이트는 장기요양(건강 관련) 정보를 다루고, 구글 게시자 정책은 건강·의료 정보 기반의
+    맞춤 광고를 금지한다. 그래서 비개인 맞춤 광고(맥락 기반)만 요청한다.
+    requestNonPersonalizedAds 플래그는 AdSense 도움말 기준이며, 켤 때 계정 설정과 함께 다시 확인한다.
+    """
+    if page_type not in AD_PAGE_TYPES or not ads_on():
+        return ""
+    client = html.escape(ADSENSE_CLIENT, quote=True)
+    return (
+        "\n<script>(adsbygoogle=window.adsbygoogle||[]).requestNonPersonalizedAds=1;</script>"
+        f'\n<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={client}" crossorigin="anonymous"></script>'
+    )
+
+
+def ad_slot(page_type):
+    if page_type not in AD_PAGE_TYPES or not ads_slots_on():
+        return ""
+    client = html.escape(ADSENSE_CLIENT, quote=True)
+    slot = html.escape(ADSENSE_SLOT_GUIDE, quote=True)
+    return (
+        '<aside class="ad" aria-label="광고"><div class="ad-label">광고</div>'
+        f'<ins class="adsbygoogle" style="display:block" data-ad-client="{client}" data-ad-slot="{slot}" '
+        'data-ad-format="auto" data-full-width-responsive="true"></ins>'
+        '<script>(adsbygoogle=window.adsbygoogle||[]).push({});</script></aside>'
+    )
+
+
 OG_IMAGE = "og-image.png"  # assets/og-image.png를 dist 루트로 복사. 원본 HTML: assets/og-image.html
 
 
-def head_meta(title, description, path):
+def head_meta(title, description, path, extra_head=""):
     """title/description/canonical + 오픈그래프·트위터 카드.
 
     카카오톡·블로그·커뮤니티 공유 시 미리보기(제목·설명·썸네일)를 위해 모든 페이지에 넣는다.
@@ -284,6 +360,8 @@ def head_meta(title, description, path):
         verify += f'\n<meta name="naver-site-verification" content="{html.escape(NAVER_SITE_VERIFICATION, quote=True)}" />'
     if GOOGLE_SITE_VERIFICATION:
         verify += f'\n<meta name="google-site-verification" content="{html.escape(GOOGLE_SITE_VERIFICATION, quote=True)}" />'
+    if ADSENSE_CLIENT:
+        verify += f'\n<meta name="google-adsense-account" content="{html.escape(ADSENSE_CLIENT, quote=True)}">'
     return f"""<title>{t}</title>
 <meta name="description" content="{d}">
 <link rel="canonical" href="{url}">
@@ -297,7 +375,7 @@ def head_meta(title, description, path):
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="{SITE_NAME} — 서울 요양원·주야간보호 빈자리와 월 비용 비교">
-<meta name="twitter:card" content="summary_large_image">{verify}"""
+<meta name="twitter:card" content="summary_large_image">{verify}{extra_head}"""
 
 
 def contact_href(root):
@@ -309,7 +387,7 @@ def header_html(root):
     return f"""
 <header class="site-header">
   <a class="brand" href="{root or './'}">{SITE_NAME}</a>
-  <nav><a href="{root}about/">소개</a></nav>
+  <nav><a href="{root}guide/">가이드</a><a href="{root}about/">소개</a></nav>
 </header>
 """
 
@@ -322,12 +400,12 @@ def footer_html(root, generated_at):
     return f"""
 <footer>
   <div class="footer-links">
-    <a href="{root}about/">사이트 소개</a> · <a href="{root}privacy/">개인정보처리방침</a> · <a href="{contact_href(root)}">문의</a>
+    <a href="{root}guide/">가이드</a> · <a href="{root}about/">사이트 소개</a> · <a href="{root}privacy/">개인정보처리방침</a> · <a href="{contact_href(root)}">문의</a>
   </div>
   <p>데이터 기준일 {generated_at} (매일 새벽 국민건강보험공단 데이터로 자동 갱신)</p>
   <p>본 저작물은 '국민건강보험공단'에서 작성하여 공공데이터포털에 개방한 '장기요양기관 검색 서비스' 데이터를 이용하였으며, 해당 데이터는 'www.data.go.kr'에서 무료로 내려받을 수 있습니다.</p>
   <p>급여비용은 2026년 1월 보건복지부고시(제2025-247호) 기준 추정치이며 실제 청구액과 다를 수 있습니다. 비급여(식재료비 등)는 기관이 공시한 최근 등록값 기준 추정 범위입니다. 정확한 금액과 입소 가능 여부는 반드시 해당 기관 또는 국민건강보험공단(1577-1000)에 다시 확인하세요.</p>
-  <p>이 사이트는 어떤 장기요양기관으로부터도 소개·알선 대가나 입소 연계 수수료를 받지 않으며, 받을 계획도 없습니다. 노인장기요양보험법 제35조제6항은 영리 목적으로 금전·물품 등을 제공하거나 약속하여 수급자를 특정 기관에 소개·알선·유인하는 행위를 금지하고 있습니다.</p>
+  <p>이 사이트는 어떤 장기요양기관으로부터도 소개·알선 대가나 입소 연계 수수료를 받지 않으며, 받을 계획도 없습니다. 기관 순서는 데이터 기준으로만 정하고, 광고를 싣더라도 가이드 글에만 싣고 기관 목록과는 분리합니다.</p>
   <p>© {SITE_NAME} · yoyangcompare.com</p>
 </footer>
 """
@@ -517,6 +595,8 @@ def render_home(data, generated_at):
     </div>
   </section>
 
+  {guide_links_html("")}
+
   {footer_html("", generated_at)}
 </div>
 
@@ -650,6 +730,8 @@ def render_district(region, items, generated_at):
 
   <div id="results">{cards_html}</div>
 
+  {guide_links_html("../../")}
+
   <a class="backlink" href="../../">← 다른 구 보기 / 전체 비교로 돌아가기</a>
 
   {footer_html("../../", generated_at)}
@@ -679,6 +761,101 @@ doRender();
     return html, data_json
 
 
+def _tx(text, root):
+    return text.replace("@ROOT@", root)
+
+
+def render_block(b, root):
+    kind = b[0]
+    if kind == "p":
+        return f"<p>{_tx(b[1], root)}</p>"
+    if kind in ("ul", "ol"):
+        return f"<{kind}>" + "".join(f"<li>{_tx(x, root)}</li>" for x in b[1]) + f"</{kind}>"
+    if kind == "table":
+        head = "".join(f"<th>{c}</th>" for c in b[1])
+        rows = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in b[2])
+        return f'<div class="tbl"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
+    if kind == "note":
+        return f'<div class="infobox"><p>{_tx(b[1], root)}</p></div>'
+    if kind == "cta":
+        return f'<div class="cta"><p>{_tx(b[1], root)}</p><a href="{_tx(b[2], root)}">{b[3]}</a></div>'
+    raise ValueError(f"알 수 없는 블록: {kind}")
+
+
+def guide_label(g):
+    return g["title"].split(" — ")[0]
+
+
+def guide_links_html(root, heading="처음이라면 이 글부터 읽어 보세요"):
+    items = "".join(
+        f'<li><a href="{root}guide/{g["slug"]}/">{guide_label(g)}</a><span class="note"> — {g["short"]}</span></li>'
+        for g in GUIDES
+    )
+    return f'<section class="guide-links"><h2 class="page-h2">{heading}</h2><ul>{items}</ul></section>'
+
+
+def render_guide(g, generated_at):
+    root = "../../"
+    by_slug = {x["slug"]: x for x in GUIDES}
+    parts = []
+    for i, sec in enumerate(g["sections"]):
+        parts.append(f'<h2>{sec["h"]}</h2>')
+        parts.extend(render_block(b, root) for b in sec["blocks"])
+        # 광고는 본문 중간(세 번째 섹션 뒤) 한 곳에만. 버튼(CTA)이 있는 섹션 바로 옆에는 두지 않는다.
+        if i == 2 and not any(b[0] == "cta" for b in sec["blocks"]):
+            parts.append(ad_slot("guide"))
+    sources = "".join(
+        f'<li><a href="{url}" target="_blank" rel="noopener">{label}</a></li>' for label, url in g["sources"]
+    )
+    related = "".join(
+        f'<li><a href="../{r}/">{guide_label(by_slug[r])}</a></li>' for r in g["related"]
+    )
+    ld = json.dumps({
+        "@context": "https://schema.org", "@type": "Article", "headline": g["title"],
+        "description": g["description"], "inLanguage": "ko",
+        "datePublished": GUIDES_UPDATED, "dateModified": GUIDES_UPDATED,
+        "mainEntityOfPage": f"{SITE_URL}/guide/{g['slug']}/",
+        "author": {"@type": "Organization", "name": SITE_NAME},
+        "publisher": {"@type": "Organization", "name": SITE_NAME},
+    }, ensure_ascii=False)
+    extra = f'\n<script type="application/ld+json">{ld}</script>' + ad_head("guide")
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{head_meta(f"{g['title']} — {SITE_NAME}", g["description"], f"guide/{g['slug']}/", extra_head=extra)}
+<style>{SHARED_CSS}</style>
+</head>
+<body>
+<div class="wrap">
+  {header_html(root)}
+  <h1>{g["title"]}</h1>
+  <p class="byline">최종 확인 {GUIDES_UPDATED} · 국민건강보험공단·보건복지부 안내 기준</p>
+  <article class="article">
+  {"".join(parts)}
+  </article>
+  <p class="note">{GUIDE_DISCLAIMER}</p>
+  <div class="sources"><b>참고한 자료</b><ul>{sources}</ul></div>
+  <section class="guide-links"><h2 class="page-h2">함께 읽으면 좋은 글</h2><ul>{related}</ul></section>
+  {footer_html(root, generated_at)}
+</div>
+</body>
+</html>
+"""
+
+
+def guide_index_body():
+    items = "".join(
+        f'<li><a href="{g["slug"]}/">{guide_label(g)}</a><br><span class="note">{g["short"]}</span></li>' for g in GUIDES
+    )
+    return f"""
+  <p>장기요양등급 신청부터 시설 선택, 비용 계산까지 처음 알아보시는 분들을 위한 안내예요. 국민건강보험공단과 보건복지부 안내를 근거로 정리했어요.</p>
+  <div class="guide-links"><ul>{items}</ul></div>
+  <p class="note">{GUIDE_DISCLAIMER}</p>
+"""
+
+
 def render_doc_page(path, title, description, body, generated_at):
     """소개·개인정보처리방침 같은 단순 문서 페이지. path 예: "about/"."""
     return f"""<!DOCTYPE html>
@@ -704,6 +881,10 @@ def render_doc_page(path, title, description, body, generated_at):
 
 
 def about_body():
+    if ads_on():
+        ads_line = "이 사이트는 운영비를 마련하기 위해 <b>가이드 글</b>에 광고(Google AdSense)를 게재해요. 광고는 아래 원칙을 지켜요."
+    else:
+        ads_line = "지금은 이 사이트에 광고가 없어요. 앞으로 광고를 싣게 되더라도 아래 원칙을 지킬게요."
     contact = (
         f'<a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>로 보내 주세요.'
         if CONTACT_EMAIL else "문의 메일 주소를 준비하고 있어요. 곧 이곳에 안내할게요."
@@ -729,8 +910,15 @@ def about_body():
     <li>실제 청구액은 기관·이용시간·추가 서비스에 따라 달라요. 정확한 금액은 기관이나 국민건강보험공단(1577-1000)에 확인해 주세요.</li>
   </ul>
 
-  <h2>광고·소개 수수료를 받나요?</h2>
-  <p>어떤 장기요양기관으로부터도 소개·알선 대가나 입소 연계 수수료를 받지 않아요. 기관 순서는 빈자리 수 등 데이터 기준으로만 정해요. 노인장기요양보험법 제35조제6항은 영리 목적으로 수급자를 특정 기관에 소개·알선·유인하는 행위를 금지하고 있어요.</p>
+  <h2>광고와 소개 수수료, 이렇게 지켜요</h2>
+  <p>{ads_line}</p>
+  <ul>
+    <li>어떤 장기요양기관으로부터도 <b>소개·알선 대가, 입소 연계 수수료, 유료 노출 대가</b>를 받지 않아요. 기관과 직접 광고 계약도 하지 않아요.</li>
+    <li>기관 순서는 빈자리·예상 비용·이름 같은 <b>데이터 기준으로만</b> 정해요.</li>
+    <li>광고는 <b>가이드 글에만</b> 싣고, 기관 목록·비용 계산기·전화/지도 버튼 근처에는 두지 않아요. 광고에는 <b>"광고"</b> 표시를 붙여요.</li>
+    <li>장기요양처럼 건강과 관련된 정보를 다루는 사이트라서, 이용자의 관심사나 과거 행동을 바탕으로 한 <b>맞춤 광고는 쓰지 않아요</b>.</li>
+    <li>광고를 누르는 것은 특정 기관을 추천하거나 입소를 연결하는 것이 아니에요. 광고 내용은 광고주의 책임이에요.</li>
+  </ul>
 
   <h2 id="contact">문의</h2>
   <p>데이터 오류 제보나 제안은 {contact}</p>
@@ -738,6 +926,19 @@ def about_body():
 
 
 def privacy_body(effective_date):
+    if ads_on():
+        cookie_section = """
+  <h2>3. 쿠키와 광고</h2>
+  <p>사이트는 <b>가이드 글 페이지</b>에 Google LLC의 광고 서비스(Google AdSense)로 광고를 게재합니다. 광고를 게재하고 노출 빈도와 성과를 집계하기 위해 Google과 광고 파트너가 쿠키 등을 사용할 수 있습니다. 기관 목록과 비용 계산기 등 다른 페이지에는 광고를 게재하지 않습니다.</p>
+  <p>이 사이트는 장기요양 등 건강과 관련된 정보를 다루므로, 이용자의 관심사나 과거 행동을 바탕으로 한 <b>맞춤 광고를 사용하지 않고</b> 페이지 내용 등 맥락 정보를 활용하는 비개인 맞춤 광고만 요청합니다. 다만 비개인 맞춤 광고도 노출 빈도 제한과 집계 보고를 위해 쿠키를 사용할 수 있습니다.</p>
+  <p>Google이 광고 서비스를 이용하는 사이트의 정보를 사용하는 방식은 <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">Google 정책 안내</a>에서 확인할 수 있습니다. 쿠키는 브라우저 설정에서 차단하거나 삭제할 수 있으며, 차단하면 일부 광고 표시가 제한될 수 있습니다.</p>
+  <p>광고는 "광고" 표시로 구분하며, 광고 내용은 광고주의 책임입니다. 광고주는 이 사이트의 기관 순서와 표시에 영향을 주지 않습니다.</p>
+"""
+    else:
+        cookie_section = """
+  <h2>3. 쿠키</h2>
+  <p>현재 사이트는 쿠키를 사용하지 않습니다. 향후 방문 통계 도구나 광고(예: Google AdSense)를 도입하는 경우, 사용 목적과 거부 방법을 이 방침에 먼저 반영하고 안내하겠습니다.</p>
+"""
     contact = (
         f'<a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>'
         if CONTACT_EMAIL else '<a href="../about/#contact">사이트 소개의 문의 안내</a>'
@@ -751,9 +952,7 @@ def privacy_body(effective_date):
   <h2>2. 자동으로 생성되는 정보</h2>
   <p>사이트는 GitHub Pages(GitHub, Inc.)에서 호스팅되고 도메인 연결에는 Cloudflare, Inc.의 DNS를 사용합니다. 이 서비스 제공자들은 보안·서비스 운영을 위해 접속 IP 주소, 접속 일시, 브라우저 정보 등의 접속 기록을 자체 정책에 따라 처리할 수 있습니다. 사이트 운영자는 이 기록을 별도로 수집·열람하지 않습니다.</p>
 
-  <h2>3. 쿠키</h2>
-  <p>현재 사이트는 쿠키를 사용하지 않습니다. 향후 방문 통계 도구나 광고(예: Google AdSense)를 도입하는 경우, 사용 목적과 거부 방법을 이 방침에 먼저 반영하고 안내하겠습니다.</p>
-
+{cookie_section}
   <h2>4. 외부 링크</h2>
   <p>기관 카드의 "지도" 링크는 네이버 지도로, 전화번호는 이용자 기기의 전화 앱으로 연결됩니다. 외부 서비스에서의 개인정보 처리는 각 서비스의 방침을 따릅니다.</p>
 
@@ -799,11 +998,22 @@ def build():
 
     for path, title, desc, body in (
         ("about/", "사이트 소개", f"{SITE_NAME}의 데이터 출처, 비용 계산 방식, 알아 두실 한계와 문의 방법을 안내해요.", about_body()),
-        ("privacy/", "개인정보처리방침", f"{SITE_NAME} 개인정보처리방침.", privacy_body(PRIVACY_EFFECTIVE_DATE)),
+        ("privacy/", "개인정보처리방침", f"{SITE_NAME} 개인정보처리방침.",
+         privacy_body(PRIVACY_ADS_EFFECTIVE_DATE if (ads_on() and PRIVACY_ADS_EFFECTIVE_DATE) else PRIVACY_EFFECTIVE_DATE)),
+        ("guide/", "장기요양 가이드", "장기요양등급 신청, 요양원과 주야간보호의 차이, 월 비용 계산, 상담 체크리스트를 공단 안내 기준으로 정리한 가이드 모음이에요.", guide_index_body()),
     ):
         (DIST / path).mkdir(parents=True, exist_ok=True)
         (DIST / path / "index.html").write_text(render_doc_page(path, title, desc, body, generated_at), encoding="utf-8")
         sitemap_urls.append(f"{SITE_URL}/{path}")
+
+    for g in GUIDES:
+        gdir = DIST / "guide" / g["slug"]
+        gdir.mkdir(parents=True, exist_ok=True)
+        (gdir / "index.html").write_text(render_guide(g, generated_at), encoding="utf-8")
+        sitemap_urls.append(f"{SITE_URL}/guide/{g['slug']}/")
+
+    if ads_on():
+        (DIST / "ads.txt").write_text(f"google.com, {ADSENSE_CLIENT.replace('ca-', '', 1)}, DIRECT, f08c47fec0942fa0\n", encoding="utf-8")
 
     sitemap = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
     for u in sitemap_urls:
@@ -812,7 +1022,7 @@ def build():
     (DIST / "sitemap.xml").write_text(sitemap, encoding="utf-8")
     (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n", encoding="utf-8")
 
-    print(f"생성 완료: {DIST} (구 페이지 {len(by_region)}개 + 홈 + 소개·개인정보처리방침, sitemap {len(sitemap_urls)}개 URL)")
+    print(f"생성 완료: {DIST} (구 페이지 {len(by_region)}개 + 홈 + 소개·개인정보처리방침·가이드 {len(GUIDES)}편, sitemap {len(sitemap_urls)}개 URL)")
     print(f"  데이터 기준일: {generated_at}")
 
 
