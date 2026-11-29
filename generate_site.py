@@ -261,6 +261,11 @@ SITE_NAME = "요양비교"
 CONTACT_EMAIL = "contact@yoyangcompare.com"  # Cloudflare Email Routing → 개인 메일로 전달(개인 주소 비공개)
 
 
+# 검색엔진 소유 확인용 meta 태그 값(content만). 모든 페이지 head에 들어간다. None이면 태그를 넣지 않는다.
+# 구글은 Search Console "도메인" 속성(DNS TXT)으로 인증해서 태그가 필요 없다.
+NAVER_SITE_VERIFICATION = "58930e369aede144277a7bf6d0d1192d07f0eadf"
+GOOGLE_SITE_VERIFICATION = None
+
 OG_IMAGE = "og-image.png"  # assets/og-image.png를 dist 루트로 복사. 원본 HTML: assets/og-image.html
 
 
@@ -274,6 +279,11 @@ def head_meta(title, description, path):
     d = html.escape(description, quote=True)
     url = f"{SITE_URL}/{path}"
     img = f"{SITE_URL}/{OG_IMAGE}"
+    verify = ""
+    if NAVER_SITE_VERIFICATION:
+        verify += f'\n<meta name="naver-site-verification" content="{html.escape(NAVER_SITE_VERIFICATION, quote=True)}" />'
+    if GOOGLE_SITE_VERIFICATION:
+        verify += f'\n<meta name="google-site-verification" content="{html.escape(GOOGLE_SITE_VERIFICATION, quote=True)}" />'
     return f"""<title>{t}</title>
 <meta name="description" content="{d}">
 <link rel="canonical" href="{url}">
@@ -287,7 +297,7 @@ def head_meta(title, description, path):
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="{SITE_NAME} — 서울 요양원·주야간보호 빈자리와 월 비용 비교">
-<meta name="twitter:card" content="summary_large_image">"""
+<meta name="twitter:card" content="summary_large_image">{verify}"""
 
 
 def contact_href(root):
