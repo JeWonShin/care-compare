@@ -29,6 +29,7 @@ import urllib.error
 import http.client
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from datetime import datetime, timezone, timedelta
 
 SERVICE_KEY = os.environ.get("DATA_GO_KR_API_KEY", "")  # 공공데이터포털 인증키
 
@@ -237,11 +238,20 @@ def classify_vacancy(row: dict) -> dict:
     return row
 
 
-def collect_region(region_name: str, region_cd: str, limit: int = None):
-    """기관 정보(빈자리 포함) + 비급여 항목, 두 개의 리스트를 반환한다."""
+def collect_region(region_name: str, region_cd: str, limit: int = None, fetch_nb: bool = True):
+    """기관 정보(빈자리 포함) + 비급여 항목, 두 개의 리스트를 반환한다.
+
+    상세조회(입소인원·비급여)는 기관마다 1번씩 호출해야 하는 API라 호출 수가 곧 실행 시간이다.
+    서울 전체 약 6,090곳 중 사이트가 쓰는 유형(CAPACITY_RELEVANT_CODES: A03/A04/B03)은
+    약 1,020곳뿐이라, 나머지(방문요양 등 재가서비스)는 목록에서 건너뛰고 상세조회하지 않는다.
+    (전부 조회하던 시절 GitHub Actions에서 5시간 26분 걸려 6시간 작업 제한에 근접했음)
+
+    fetch_nb=False면 비급여 조회를 생략한다(비급여는 거의 바뀌지 않아 주 1회만 받음).
+    """
     print(f"[{region_name}({region_cd})] 기관목록 수집 중...", flush=True)
     facility_rows = []
     nonbenefit_rows = []
+    skipped_other_types = 0
     page_no = 1
     while True:
         items, total_count = fetch_region_list(region_cd, page_no=page_no)
@@ -256,6 +266,9 @@ def collect_region(region_name: str, region_cd: str, limit: int = None):
             sym = base.get("longTermAdminSym")
             pttn_cd = base.get("adminPttnCd")
             name = base.get("adminNm", "")
+            if pttn_cd not in CAPACITY_RELEVANT_CODES:
+                skipped_other_types += 1
+                continue
             print(f"  [{len(facility_rows) + 1}] {name} ({pttn_cd}) 상세조회 중...", flush=True)
 
             occ = {}
@@ -270,7 +283,7 @@ def collect_region(region_name: str, region_cd: str, limit: int = None):
             merged = classify_vacancy(merged)
             facility_rows.append(merged)
 
-            if sym:
+            if sym and fetch_nb:
                 time.sleep(REQUEST_INTERVAL_SEC)
                 nb_items = fetch_nonbenefit(sym)
                 for nb in nb_items:
@@ -282,7 +295,10 @@ def collect_region(region_name: str, region_cd: str, limit: int = None):
             break
         page_no += 1
         time.sleep(REQUEST_INTERVAL_SEC)
-    print(f"  -> 기관 {len(facility_rows)}건, 비급여 항목 {len(nonbenefit_rows)}건 수집 완료")
+    print(
+        f"  -> 기관 {len(facility_rows)}건, 비급여 항목 {len(nonbenefit_rows)}건 수집 완료"
+        f" (대상 외 유형 {skipped_other_types}건 건너뜀)"
+    )
     return facility_rows, nonbenefit_rows
 
 
@@ -316,6 +332,26 @@ def merge_saved_region_files(suffix: str = "") -> list:
     return merged
 
 
+def should_fetch_nonbenefit() -> bool:
+    """비급여를 이번 실행에서 받을지 결정한다.
+
+    NONBENEFIT_MODE 환경변수: always / never / auto(기본).
+    auto면 KST 월요일이거나, 아직 비급여 통합 파일이 하나도 없을 때만 받는다.
+    """
+    mode = os.environ.get("NONBENEFIT_MODE", "auto").strip().lower() or "auto"
+    if mode == "always":
+        return True
+    if mode == "never":
+        return False
+    has_existing = any(
+        (OUTPUT_DIR / name).exists()
+        for name in ("seoul_all_nonbenefit_fixed.csv", "seoul_all_nonbenefit.csv")
+    )
+    if not has_existing:
+        return True
+    return datetime.now(timezone(timedelta(hours=9))).weekday() == 0  # 0 = 월요일
+
+
 def main():
     import sys
 
@@ -342,6 +378,9 @@ def main():
         print("특히 regionName이 전부 '도봉구'로만 나오는지 확인 — 다른 구 이름이 섞여 있으면 지역 필터가 아직 안 먹는 것.")
         return
 
+    fetch_nb = should_fetch_nonbenefit()
+    print(f"비급여 조회: {'이번 실행에서 함께 받음' if fetch_nb else '생략(기존 파일 유지, 주 1회 갱신)'}", flush=True)
+
     # 이미 완료된 구는 건너뛴다 (중간에 트래픽 한도로 중단됐다가 다음날 재실행하는 경우 대비)
     for region_name, region_cd in SEOUL_DISTRICTS.items():
         facility_path = OUTPUT_DIR / f"{region_cd}_{region_name}.csv"
@@ -349,7 +388,7 @@ def main():
             print(f"[{region_name}({region_cd})] 이미 수집된 파일이 있어 건너뜀 -> {facility_path.name}")
             continue
         try:
-            facility_rows, nonbenefit_rows = collect_region(region_name, region_cd)
+            facility_rows, nonbenefit_rows = collect_region(region_name, region_cd, fetch_nb=fetch_nb)
         except TrafficExceededError:
             print(
                 f"\n[{region_name}] 처리 중 일일 트래픽 한도(10,000건)를 초과했습니다.\n"
@@ -358,15 +397,19 @@ def main():
             )
             break
         save_csv(facility_rows, facility_path)
-        save_csv(nonbenefit_rows, OUTPUT_DIR / f"{region_cd}_{region_name}_nonbenefit.csv")
+        if fetch_nb:
+            save_csv(nonbenefit_rows, OUTPUT_DIR / f"{region_cd}_{region_name}_nonbenefit.csv")
 
     # 통합 파일은 디스크에 저장된 구별 결과를 다시 읽어 합친다 (중간에 중단됐어도 그때까지 결과로 통합본 생성)
     all_facility_rows = merge_saved_region_files()
-    all_nonbenefit_rows = merge_saved_region_files("_nonbenefit")
     save_csv(all_facility_rows, OUTPUT_DIR / "seoul_all.csv")
-    save_csv(all_nonbenefit_rows, OUTPUT_DIR / "seoul_all_nonbenefit.csv")
     print(f"\n지금까지 통합 기관 {len(all_facility_rows)}건 -> {OUTPUT_DIR / 'seoul_all.csv'}")
-    print(f"지금까지 통합 비급여 {len(all_nonbenefit_rows)}건 -> {OUTPUT_DIR / 'seoul_all_nonbenefit.csv'}")
+    # 비급여를 생략한 실행에서는 통합 비급여 파일을 만들지 않는다(빈 파일로 덮어쓰지 않도록).
+    # 워크플로는 이 파일이 있을 때만 _fixed로 승격하므로, 기존 비급여 데이터가 그대로 유지된다.
+    if fetch_nb:
+        all_nonbenefit_rows = merge_saved_region_files("_nonbenefit")
+        save_csv(all_nonbenefit_rows, OUTPUT_DIR / "seoul_all_nonbenefit.csv")
+        print(f"지금까지 통합 비급여 {len(all_nonbenefit_rows)}건 -> {OUTPUT_DIR / 'seoul_all_nonbenefit.csv'}")
 
 
 if __name__ == "__main__":

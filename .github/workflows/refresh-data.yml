@@ -4,7 +4,13 @@ on:
   schedule:
     # 매일 20:00 UTC = 다음날 05:00 KST (트래픽 적은 새벽 시간대)
     - cron: "0 20 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      nonbenefit:
+        description: "비급여 조회 (auto=KST 월요일에만, always=항상, never=생략)"
+        type: choice
+        options: [auto, always, never]
+        default: auto
 
 permissions:
   contents: write
@@ -12,6 +18,8 @@ permissions:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    # 정상이면 30~60분. GitHub 기본 제한(6시간)까지 매달리지 말고 일찍 실패시켜 원인을 보게 한다.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -22,12 +30,17 @@ jobs:
       - name: Fetch facility list + vacancy + non-benefit (data.go.kr)
         env:
           DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
+          # 예약 실행에는 inputs가 없으므로 auto
+          NONBENEFIT_MODE: ${{ inputs.nonbenefit || 'auto' }}
         run: python3 fetch_longterm_care.py
 
       - name: Promote this run's merged files to the canonical names
         run: |
           mv -f output/seoul_all.csv output/seoul_all_fixed.csv
-          mv -f output/seoul_all_nonbenefit.csv output/seoul_all_nonbenefit_fixed.csv
+          # 비급여는 주 1회만 받으므로, 이번에 받은 경우에만 교체(아니면 기존 파일 유지)
+          if [ -f output/seoul_all_nonbenefit.csv ]; then
+            mv -f output/seoul_all_nonbenefit.csv output/seoul_all_nonbenefit_fixed.csv
+          fi
 
       - name: Clean up per-district intermediate files
         run: |
@@ -52,6 +65,10 @@ jobs:
 
       - name: Build site/data.json
         run: python3 build_data.py
+
+      # 공공 API 장애로 빈/반쪽 데이터가 오면 여기서 실패 → 커밋·자동배포 모두 안 일어남
+      - name: Validate data before commit
+        run: python3 validate_data.py
 
       - name: Commit refreshed data
         run: |

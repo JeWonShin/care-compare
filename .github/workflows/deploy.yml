@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch: {}
+  # refresh-data.yml이 GITHUB_TOKEN으로 푸시한 데이터 커밋은 GitHub 규칙상 push 이벤트를
+  # 일으키지 않는다(워크플로 연쇄 실행 방지). 그래서 데이터 갱신 워크플로가 끝나면 여기서 이어받는다.
+  workflow_run:
+    workflows: ["Refresh care-facility data"]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
@@ -16,9 +22,19 @@ concurrency:
 
 jobs:
   build:
+    # workflow_run으로 왔을 때는 데이터 갱신이 "성공"했고 main에서 돌았던 경우에만 배포한다.
+    # (검증 실패·시간 초과 등으로 갱신이 실패하면 배포하지 않고 기존 사이트 유지)
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     steps:
+      # workflow_run 이벤트의 head_sha는 갱신이 "시작된" 커밋이라 방금 푸시된 데이터 커밋이 빠져 있다.
+      # 그래서 이때는 반드시 최신 main을 받아 빌드한다.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
