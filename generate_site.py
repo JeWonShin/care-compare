@@ -21,6 +21,7 @@ site/data.json (1,020개 입소형·주야간보호형 기관) 을 읽어서:
 """
 import html
 import json
+import shutil
 import re
 from pathlib import Path
 from urllib.parse import quote
@@ -260,6 +261,35 @@ SITE_NAME = "요양비교"
 CONTACT_EMAIL = None
 
 
+OG_IMAGE = "og-image.png"  # assets/og-image.png를 dist 루트로 복사. 원본 HTML: assets/og-image.html
+
+
+def head_meta(title, description, path):
+    """title/description/canonical + 오픈그래프·트위터 카드.
+
+    카카오톡·블로그·커뮤니티 공유 시 미리보기(제목·설명·썸네일)를 위해 모든 페이지에 넣는다.
+    og:url·og:image는 절대 URL이어야 해서 SITE_URL을 쓴다. path 예: "", "gu/gangnam-gu/".
+    """
+    t = html.escape(title, quote=True)
+    d = html.escape(description, quote=True)
+    url = f"{SITE_URL}/{path}"
+    img = f"{SITE_URL}/{OG_IMAGE}"
+    return f"""<title>{t}</title>
+<meta name="description" content="{d}">
+<link rel="canonical" href="{url}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{SITE_NAME}">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="{t}">
+<meta property="og:description" content="{d}">
+<meta property="og:url" content="{url}">
+<meta property="og:image" content="{img}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{SITE_NAME} — 서울 요양원·주야간보호 빈자리와 월 비용 비교">
+<meta name="twitter:card" content="summary_large_image">"""
+
+
 def contact_href(root):
     return f"mailto:{CONTACT_EMAIL}" if CONTACT_EMAIL else f"{root}about/#contact"
 
@@ -403,9 +433,9 @@ def render_home(data, generated_at):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>서울 요양원·주야간보호 비교 — 빈자리·예상 비용 한눈에</title>
-<meta name="description" content="서울 25개 구 노인요양시설·주야간보호센터의 실시간 빈자리와 등급·본인부담 유형별 예상 월 비용을 공공데이터 기반으로 바로 계산해 드려요.">
-<link rel="canonical" href="{SITE_URL}/">
+{head_meta("서울 요양원·주야간보호 비교 — 빈자리·예상 비용 한눈에",
+           "서울 25개 구 노인요양시설·주야간보호센터의 빈자리(매일 업데이트)와 등급·본인부담 유형별 예상 월 비용을 공공데이터 기반으로 바로 계산해 드려요.",
+           "")}
 <style>{SHARED_CSS}</style>
 </head>
 <body>
@@ -557,9 +587,9 @@ def render_district(region, items, generated_at):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{region} 요양원·주야간보호 비교 — 빈자리 {stats['with_vac']}곳, 예상 비용 바로 계산</title>
-<meta name="description" content="{region} 노인요양시설·주야간보호센터 {stats['n']}곳의 실시간 빈자리와 등급·본인부담 유형별 예상 월 비용. 공공데이터 기반, 소개 수수료 없음.">
-<link rel="canonical" href="{SITE_URL}/gu/{slug}/">
+{head_meta(f"{region} 요양원·주야간보호 비교 — 빈자리 {stats['with_vac']}곳, 예상 비용 바로 계산",
+           f"{region} 노인요양시설·주야간보호센터 {stats['n']}곳의 빈자리(매일 업데이트)와 등급·본인부담 유형별 예상 월 비용. 공공데이터 기반, 소개 수수료 없음.",
+           f"gu/{slug}/")}
 <style>{SHARED_CSS}</style>
 </head>
 <body>
@@ -646,9 +676,7 @@ def render_doc_page(path, title, description, body, generated_at):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{title} — {SITE_NAME}</title>
-<meta name="description" content="{description}">
-<link rel="canonical" href="{SITE_URL}/{path}">
+{head_meta(f"{title} — {SITE_NAME}", description, path)}
 <style>{SHARED_CSS}</style>
 </head>
 <body>
@@ -735,6 +763,7 @@ def build():
     generated_at = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
 
     DIST.mkdir(exist_ok=True)
+    shutil.copyfile(BASE / "assets" / OG_IMAGE, DIST / OG_IMAGE)
     (DIST / "data.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     (DIST / "index.html").write_text(render_home(data, generated_at), encoding="utf-8")
 
