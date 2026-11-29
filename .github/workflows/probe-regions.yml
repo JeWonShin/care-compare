@@ -1,0 +1,22 @@
+name: Probe regions (manual, 개수 조사 전용)
+
+# 전국 확장 설계용 조사. 데이터를 저장·커밋하지 않고 로그에 개수만 출력한다.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Count facilities per sido (list API only)
+        env:
+          DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
+        run: python3 probe_regions.py
