@@ -49,8 +49,9 @@ generate_site.py         → dist/ (실제 배포되는 정적 HTML 전체)
 - 위치: `docs/records/` — `TEMPLATE.md`를 복사해 `YYYY-MM-DD-영문-슬러그.md`로 만들고, `docs/records/README.md` 표에 한 줄 추가(최신이 위).
 - 형식: 상황(증상·에러·수치 그대로) → 원인 → 대처 → 근거(기각한 대안 포함) → 검증 → 재발 방지 → 범용 교훈.
 - 검증을 아직 못 했으면 "검증 대기"로 쓰고, 확인되면 같은 문서를 갱신한다.
-- "범용 교훈 후보: 예"인 기록은 범용 저장소(개발 플레이북)에도 프로젝트 고유 내용을 뺀 일반화 버전으로 옮긴다.
+- "범용 교훈 후보: 예"인 기록은 범용 저장소(아래 dev-playbook)에도 프로젝트 고유 내용을 뺀 일반화 버전으로 옮긴다.
 - 위 "꼭 지켜야 할 설계 결정"에는 결론과 한 줄 이유만, 경위와 상세 근거는 기록 문서에 둔다.
+- 범용 저장소: `JeWonShin/dev-playbook` (Private). 새 기능·배포·자동화를 설계하기 전에 그 저장소의 `checklists/new-web-service.md`와 관련 `lessons/`를 확인한다. 옮길 땐 그 저장소 `CLAUDE.md`의 일반화 규칙을 따르고, 교훈 문서의 "사례"에 이 저장소 기록 링크를 단다.
 
 ## GitHub/배포 관련 트러블슈팅 메모
 - 저장소는 Public(GitHub Pages가 개인 계정 Private 저장소에서 유료 플랜 없이 비활성화되는 제약 때문). 코드에 시크릿 없음, API 키는 Actions secrets(`DATA_GO_KR_API_KEY`)에만 있음 — 공개해도 안전.
