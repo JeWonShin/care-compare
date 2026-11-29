@@ -35,10 +35,18 @@ hint: Updates were rejected because the remote contains work that you do not hav
 ## 검증
 - 로컬 시뮬레이션(bare 저장소): 수정 전 방식은 `rejected (fetch first)`로 실패(오늘 실패 재현) / 수정 후 방식은 전체 복제·얕은 복제 모두 성공하고 다른 사람의 커밋 보존 / 변경 없는 날 exit 0 / 같은 파일 충돌 시 3회 시도 후 실패하고 원격 `main`은 변경 없음.
 - actionlint 통과.
-- 실제 Actions 재실행 결과(도중에 일부러 `main`에 커밋을 올려 경합 상황 재현 포함)는 **검증 대기**.
+- **실제 Actions 재실행 성공**(run 46268876174, 2026-11-29): 실행이 시작된 직후(13:42:47) `main`에 문서 커밋(`e471d8a`)을 일부러 올려 경합을 만들었다. 실행의 체크아웃은 그 이전 커밋(`d29d8b0`)이었다. 14:17 로그:
+  ```
+  d29d8b0..e471d8a  main -> origin/main
+  Rebasing (1/1)
+  Successfully rebased and updated refs/heads/main.
+  e471d8a..6e778ba  HEAD -> main
+  푸시 성공 (시도 1)
+  ```
+  데이터 커밋 `6e778ba`가 내 커밋 `e471d8a` 위에 얹혀 올라갔고 내 커밋은 보존됐다. 수집 34분, 검증 통과.
 
 ## 재발 방지 / 남은 일
-- 이 단계가 성공해야 `workflow_run`으로 자동 배포가 이어지므로(→ `2026-11-28-auto-deploy-not-triggered.md`) 실제 실행에서 커밋→푸시→배포 연쇄까지 확인한다.
+- 이 단계가 성공해야 `workflow_run`으로 자동 배포가 이어진다(→ `2026-11-28-auto-deploy-not-triggered.md`). 같은 실행에서 연쇄까지 확인함(배포가 7초 뒤 자동 실행·성공).
 
 ## 범용 교훈
 오래 걸리는 예약 작업이 마지막에 커밋·푸시한다면, 그 사이 다른 푸시가 올라올 것을 전제로 "푸시 직전에 `pull --rebase` + 재시도 + 충돌 시 실패"로 만든다. 단순 `git push`는 작업 시간이 길수록 확률적으로 실패한다.

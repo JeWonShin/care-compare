@@ -199,7 +199,7 @@ h2.page-h2{font-size:17px;margin:28px 0 10px;}
 .step{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:18px 20px;margin-bottom:14px;}
 .step h2{font-size:16px;margin:0 0 12px;color:var(--ink);}
 .qmark{display:inline-block;width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;text-align:center;line-height:20px;font-size:12px;margin-right:8px;}
-select{border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:15px;background:#fff;color:var(--ink);}
+select{max-width:100%;border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:15px;background:#fff;color:var(--ink);}
 .toggle{display:flex;align-items:center;gap:8px;font-size:15px;}
 .toggle input{width:18px;height:18px;}
 .warnbox{background:var(--warn-bg);border:1px solid #fcd9a8;color:var(--warn);border-radius:10px;padding:12px 14px;font-size:14px;margin-top:10px;}
@@ -209,7 +209,7 @@ select{border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-
 .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:10px;}
 .card-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;}
 .card-top .badge{flex-shrink:0;margin-top:1px;}
-.card-name{font-size:17px;font-weight:600;}
+.card-name{min-width:0;overflow-wrap:anywhere;font-size:17px;font-weight:600;}
 .badge{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent);white-space:nowrap;}
 .badge.full{background:#f3f4f6;color:#9ca3af;}
 .meta{color:var(--muted);font-size:14px;margin-top:4px;}
@@ -405,7 +405,7 @@ def footer_html(root, generated_at):
   <p>데이터 기준일 {generated_at} (매일 새벽 국민건강보험공단 데이터로 자동 갱신)</p>
   <p>본 저작물은 '국민건강보험공단'에서 작성하여 공공데이터포털에 개방한 '장기요양기관 검색 서비스' 데이터를 이용하였으며, 해당 데이터는 'www.data.go.kr'에서 무료로 내려받을 수 있습니다.</p>
   <p>급여비용은 2026년 1월 보건복지부고시(제2025-247호) 기준 추정치이며 실제 청구액과 다를 수 있습니다. 비급여(식재료비 등)는 기관이 공시한 최근 등록값 기준 추정 범위입니다. 정확한 금액과 입소 가능 여부는 반드시 해당 기관 또는 국민건강보험공단(1577-1000)에 다시 확인하세요.</p>
-  <p>이 사이트는 어떤 장기요양기관으로부터도 소개·알선 대가나 입소 연계 수수료를 받지 않으며, 받을 계획도 없습니다. 기관 순서는 데이터 기준으로만 정하고, 광고를 싣더라도 가이드 글에만 싣고 기관 목록과는 분리합니다.</p>
+  <p>이 사이트는 어떤 장기요양기관으로부터도 소개·알선 대가나 입소 연계 수수료를 받지 않으며, 받을 계획도 없습니다. 기관 순서는 데이터 기준으로만 정하고, 광고를 싣더라도 가이드 글에만 싣고 기관 목록과는 분리합니다. 노인장기요양보험법 제35조제6항은 누구든지 영리를 목적으로 금전·물품·노무·향응, 그 밖의 이익을 제공하거나 제공할 것을 약속하는 방법으로 수급자를 장기요양기관에 소개·알선 또는 유인하는 행위와 이를 조장하는 행위를 금지하고 있습니다.</p>
   <p>© {SITE_NAME} · yoyangcompare.com</p>
 </footer>
 """
@@ -553,14 +553,15 @@ def render_home(data, generated_at):
           <option value="일반">일반대상자</option>
           <option value="40%감경">40% 감경대상자</option>
           <option value="60%감경">60% 감경대상자</option>
-          <option value="의료급여수급권자">의료급여수급권자(면제)</option>
+          <option value="의료급여수급권자">면제 대상 수급자</option>
         </select>
       </div>
       <div class="note">모르면 일단 "1등급·일반대상자"로 보시고, 나중에 공단(1577-1000)에 확인해 보세요.</div>
       <details class="more"><summary>비용 계산 기준 보기</summary>
         <p>급여비용은 보건복지부고시(2025-247호, 2026.1.1 시행) 기준 "표준 배치비율·대표 이용시간" 가정값이에요.</p>
         <p>요양보호사 배치비율이 기준 미달인 시설은 노인요양시설 기준 1일 최대 4,550원(월 약 13.7만원) 더 낮을 수 있고, 주야간보호는 실제 이용시간(3~13시간+)에 따라 수가가 달라요. 정확한 금액은 반드시 기관에 다시 확인하세요.</p>
-      </details>
+      <p><b>본인부담금 면제</b>는 의료급여법 제3조제1항제1호에 따른 수급자가 대상이에요. 같은 항 제2호~제9호 수급권자와 소득·재산 요건 등에 해당하는 분은 최대 60% 범위에서 감경받을 수 있어요(위에서 40%·60% 감경 중 고르세요). 해당 여부는 반드시 공단(1577-1000)에 확인하세요.</p>
+</details>
       <div id="gradeWarn" class="warnbox" style="display:none"></div>
     </div>
 
@@ -704,12 +705,13 @@ def render_district(region, items, generated_at):
         <option value="일반">일반대상자</option>
         <option value="40%감경">40% 감경대상자</option>
         <option value="60%감경">60% 감경대상자</option>
-        <option value="의료급여수급권자">의료급여수급권자(면제)</option>
+        <option value="의료급여수급권자">면제 대상 수급자</option>
       </select>
     </div>
     <details class="more"><summary>비용 계산 기준 보기</summary>
       <p>급여비용은 보건복지부고시(2025-247호, 2026.1.1 시행) 기준 "표준 배치비율·대표 이용시간" 가정값이에요. 요양보호사 배치비율이 기준 미달인 시설은 더 낮을 수 있고, 주야간보호는 실제 이용시간에 따라 수가가 달라요. 정확한 금액은 반드시 기관에 다시 확인하세요.</p>
-    </details>
+    <p><b>본인부담금 면제</b>는 의료급여법 제3조제1항제1호에 따른 수급자가 대상이에요. 같은 항 제2호~제9호 수급권자와 소득·재산 요건 등에 해당하는 분은 최대 60% 범위에서 감경받을 수 있어요(위에서 40%·60% 감경 중 고르세요). 해당 여부는 반드시 공단(1577-1000)에 확인하세요.</p>
+</details>
     <div id="gradeWarn" class="warnbox" style="display:none"></div>
   </div>
 
@@ -913,7 +915,7 @@ def about_body():
   <h2>광고와 소개 수수료, 이렇게 지켜요</h2>
   <p>{ads_line}</p>
   <ul>
-    <li>어떤 장기요양기관으로부터도 <b>소개·알선 대가, 입소 연계 수수료, 유료 노출 대가</b>를 받지 않아요. 기관과 직접 광고 계약도 하지 않아요.</li>
+    <li>어떤 장기요양기관으로부터도 <b>소개·알선 대가, 입소 연계 수수료, 유료 노출 대가</b>를 받지 않아요. 기관과 직접 광고 계약도 하지 않아요. 노인장기요양보험법 제35조제6항은 누구든지 영리를 목적으로 금전·물품·노무·향응, 그 밖의 이익을 제공하거나 제공할 것을 약속하는 방법으로 수급자를 장기요양기관에 소개·알선 또는 유인하는 행위와 이를 조장하는 행위를 금지하고 있어요.</li>
     <li>기관 순서는 빈자리·예상 비용·이름 같은 <b>데이터 기준으로만</b> 정해요.</li>
     <li>광고는 <b>가이드 글에만</b> 싣고, 기관 목록·비용 계산기·전화/지도 버튼 근처에는 두지 않아요. 광고에는 <b>"광고"</b> 표시를 붙여요.</li>
     <li>장기요양처럼 건강과 관련된 정보를 다루는 사이트라서, 이용자의 관심사나 과거 행동을 바탕으로 한 <b>맞춤 광고는 쓰지 않아요</b>.</li>
