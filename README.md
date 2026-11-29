@@ -1,21 +1,21 @@
-# 서울 요양원·주야간보호 비교 사이트
+# 요양원·주야간보호 비교 사이트 (서울·경기·인천)
 
-공공데이터포털(국민건강보험공단 B550928) 데이터를 기반으로 서울 25개 구의 노인요양시설·
-노인요양공동생활가정·주야간보호센터의 실시간 빈자리와 등급·본인부담 유형별 예상 월 비용을
+공공데이터포털(국민건강보험공단 B550928) 데이터를 기반으로 서울·경기·인천(공개 범위는 `regions.py`)의 노인요양시설·
+노인요양공동생활가정·주야간보호센터의 매일 갱신되는 빈자리와 등급·본인부담 유형별 예상 월 비용을
 자동으로 계산해 보여주는 정적 사이트.
 
 ## 파이프라인
 
 ```
 fetch_longterm_care.py   # 기관목록 + 입소인원(빈자리) + 비급여 원본 수집 (API)
-      ↓ output/seoul_all_fixed.csv, output/seoul_all_nonbenefit_fixed.csv
+      ↓ output/facilities_<시도코드>.csv, output/nonbenefit_<시도코드>.csv (시도별, --sido)
 fetch_general_status.py  # 주소·전화번호 수집 (API, 증분)
-      ↓ output/general_status.csv
+      ↓ output/general_status_<시도코드>.csv
 aggregate_nonbenefit.py  # 비급여 항목을 "최저~최고" 월 범위로 집계
       ↓ output/facility_nonbenefit_monthly.csv
 build_data.py             # 위 CSV들을 합쳐 site/data.json 생성
       ↓ site/data.json
-generate_site.py          # 구별 정적 페이지 25개 + 홈 + sitemap.xml 생성
+generate_site.py          # 시도 페이지 + 시군구 페이지 + 홈 + sitemap.xml 생성
       ↓ dist/  (배포 대상)
 ```
 

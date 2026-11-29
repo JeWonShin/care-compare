@@ -15,14 +15,39 @@ on:
 permissions:
   contents: write
 
+# 같은 워크플로가 겹쳐 돌면 푸시 경합·API 일일 한도 중복 소모가 생긴다 — 앞 실행이 끝나길 기다린다.
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
 jobs:
-  refresh:
+  # 공개할 시도 목록은 regions.py가 유일한 출처다(여기에 시도를 따로 적지 않는다).
+  plan:
     runs-on: ubuntu-latest
-    # 정상이면 30~60분. GitHub 기본 제한(6시간)까지 매달리지 말고 일찍 실패시켜 원인을 보게 한다.
-    timeout-minutes: 150
+    outputs:
+      sido: ${{ steps.list.outputs.sido }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: list
+        run: |
+          python3 regions.py
+          echo "sido=$(python3 -c 'import json, regions; print(json.dumps(regions.enabled_codes()))')" >> "$GITHUB_OUTPUT"
 
+  # 시도마다 별도 작업으로 동시에 수집한다(시도 안에서는 소수 동시성 FETCH_WORKERS).
+  fetch:
+    needs: plan
+    runs-on: ubuntu-latest
+    # 정상이면 서울 30분 안팎·경기 1시간 안팎. 6시간 제한까지 매달리지 말고 일찍 실패시켜 원인을 보게 한다.
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        sido: ${{ fromJSON(needs.plan.outputs.sido) }}
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -32,33 +57,44 @@ jobs:
           DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
           # 예약 실행에는 inputs가 없으므로 auto
           NONBENEFIT_MODE: ${{ inputs.nonbenefit || 'auto' }}
-        run: python3 fetch_longterm_care.py
-
-      - name: Promote this run's merged files to the canonical names
-        run: |
-          mv -f output/seoul_all.csv output/seoul_all_fixed.csv
-          # 비급여는 주 1회만 받으므로, 이번에 받은 경우에만 교체(아니면 기존 파일 유지)
-          if [ -f output/seoul_all_nonbenefit.csv ]; then
-            mv -f output/seoul_all_nonbenefit.csv output/seoul_all_nonbenefit_fixed.csv
-          fi
-
-      - name: Clean up per-district intermediate files
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          from fetch_longterm_care import SEOUL_DISTRICTS
-          out = Path("output")
-          for name, code in SEOUL_DISTRICTS.items():
-              for suffix in ("", "_nonbenefit"):
-                  p = out / f"{code}_{name}{suffix}.csv"
-                  if p.exists():
-                      p.unlink()
-          PY
+          FETCH_WORKERS: "3"
+        run: python3 fetch_longterm_care.py --sido ${{ matrix.sido }}
 
       - name: Fetch address/phone (incremental, skips already-known facilities)
         env:
           DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
-        run: python3 fetch_general_status.py
+          FETCH_WORKERS: "3"
+        run: python3 fetch_general_status.py --sido ${{ matrix.sido }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sido-${{ matrix.sido }}
+          path: |
+            output/facilities_${{ matrix.sido }}.csv
+            output/nonbenefit_${{ matrix.sido }}.csv
+            output/general_status_${{ matrix.sido }}.csv
+          if-no-files-found: error
+          retention-days: 3
+
+  merge:
+    needs: fetch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sido-*
+          path: artifacts
+
+      - name: Place fetched files into output/
+        run: |
+          mkdir -p output
+          cp -f artifacts/*/*.csv output/
+          ls -l output
 
       - name: Aggregate non-benefit monthly ranges
         run: python3 aggregate_nonbenefit.py

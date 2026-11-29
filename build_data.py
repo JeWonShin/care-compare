@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
 """
-수집된 CSV들을 합쳐 site/data.json을 재생성하는 스크립트.
+수집된 CSV들을 합쳐 site/data.json을 재생성하는 스크립트 (시도별 파일을 모두 읽는다).
 
-입력 (output/ 폴더, 모두 fetch_*.py / aggregate_nonbenefit.py 산출물):
-  - seoul_all_fixed.csv              : 기관목록+입소인원(빈자리) — fetch_longterm_care.py
-  - seoul_all_nonbenefit_fixed.csv   : 비급여 원본(중복제거 전 등록일 포함) — fetch_longterm_care.py
-  - facility_nonbenefit_monthly.csv  : 비급여 월 최저~최고 범위 — aggregate_nonbenefit.py
-  - general_status.csv               : 주소·전화번호 — fetch_general_status.py
+입력 (output/ 폴더):
+  - facilities_<시도코드>.csv      : 기관목록+입소인원(빈자리) — fetch_longterm_care.py
+  - nonbenefit_<시도코드>.csv      : 비급여 원본(등록일 포함) — fetch_longterm_care.py (월요일에만 갱신)
+  - facility_nonbenefit_monthly.csv: 비급여 월 최저~최고 범위 — aggregate_nonbenefit.py (전 시도 합산)
+  - general_status_<시도코드>.csv  : 주소·전화번호 — fetch_general_status.py
 
 출력:
-  - site/data.json : generate_site.py가 바로 읽는 최종 포맷
-      [{sym,name,region,type,cap,now,vac,nbMin,nbMax,addr,tel,nbDate}, ...]
+  - site/data.json : generate_site.py가 읽는 최종 포맷
+      [{sido,sym,name,region,type,cap,now,vac,nbMin,nbMax,addr,tel,nbDate}, ...]
+
+공개 범위(regions.py의 enabled 시도)만 포함한다. 시군구 코드표에 없는 코드의 기관은 사이트에 나올 수 없어
+경고(::warning::)를 찍고 제외한다 — regions.py SIGUNGU에 추가해야 한다.
 
 대상 범위는 입소형·주야간보호형(A03/A04/B03)만 — 방문요양 등 재가서비스는 "정원" 개념이
 없어 빈자리 로직이 성립하지 않으므로 처음부터 제외한다 (2026-11-26 조사로 확정된 범위).
 """
 import csv
 import json
+import re
 from pathlib import Path
+
+import regions
 
 BASE = Path(__file__).parent
 OUT = BASE / "output"
@@ -29,92 +35,108 @@ def read_csv(path):
         return list(csv.DictReader(f))
 
 
-def first_existing(*candidates):
-    """후보 경로 중 실제 존재하는 첫 파일을 반환 (fetch 스크립트가 바로 만든 seoul_all.csv와,
-    과거 세션에서 지역필터 버그를 고치고 수동으로 남겨둔 seoul_all_fixed.csv 둘 다 호환)."""
-    for c in candidates:
-        if c.exists():
-            return c
-    raise FileNotFoundError(f"None of these exist: {candidates}")
+def per_sido_files(prefix):
+    """output/<prefix>_<시도코드>.csv → {시도코드: Path} (공개 범위 시도만)."""
+    found = {}
+    for path in OUT.glob(f"{prefix}_*.csv"):
+        m = re.fullmatch(rf"{prefix}_(\d+)\.csv", path.name)
+        if m and m.group(1) in regions.SIDO and regions.SIDO[m.group(1)]["enabled"]:
+            found[m.group(1)] = path
+    return found
+
+
+def to_int(row, key):
+    try:
+        return int(row[key])
+    except (ValueError, KeyError, TypeError):
+        return 0
 
 
 def build():
-    facilities_path = first_existing(OUT / "seoul_all_fixed.csv", OUT / "seoul_all.csv")
-    facilities = read_csv(facilities_path)
     nonbenefit_summary = {r["longTermAdminSym"]: r for r in read_csv(OUT / "facility_nonbenefit_monthly.csv")}
 
-    general_status_path = OUT / "general_status.csv"
-    general_status = {r["longTermAdminSym"]: r for r in read_csv(general_status_path)} if general_status_path.exists() else {}
+    general_status = {}
+    for path in per_sido_files("general_status").values():
+        general_status.update({r["longTermAdminSym"]: r for r in read_csv(path)})
 
     # 기관별 비급여 최신 등록일(uptDt) — YYYYMMDD 중 최댓값을 "YYYY.MM"으로
     nb_dates = {}
-    nb_raw_path = first_existing(OUT / "seoul_all_nonbenefit_fixed.csv", OUT / "seoul_all_nonbenefit.csv")
-    if nb_raw_path.exists():
-        for r in read_csv(nb_raw_path):
+    for path in per_sido_files("nonbenefit").values():
+        for r in read_csv(path):
             sym = r["longTermAdminSym"]
             upt = r.get("uptDt", "")
             if upt and (sym not in nb_dates or upt > nb_dates[sym]):
                 nb_dates[sym] = upt
 
+    fac_files = per_sido_files("facilities")
     result = []
     skipped_no_vacancy_data = 0
-    for row in facilities:
-        if row["adminPttnCd"] not in TARGET_TYPES:
+    unknown_codes = {}
+    seen_keys = set()
+    for sido in regions.enabled_codes():  # 공개 순서(서울, 경기, 인천 …)대로
+        if sido not in fac_files:
             continue
-        sym = row["longTermAdminSym"]
+        for row in read_csv(fac_files[sido]):
+            if row["adminPttnCd"] not in TARGET_TYPES:
+                continue
+            sym = row["longTermAdminSym"]
+            region = regions.region_name(sido, row.get("siGunGuCd", ""))
+            if region is None:
+                unknown_codes.setdefault(sido, set()).add(row.get("siGunGuCd", ""))
+                continue
+            key = (sym, row["adminPttnCd"])
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
 
-        if row.get("vacancy_meaningful") != "Y":
-            skipped_no_vacancy_data += 1
-            # 정원 데이터가 없어도 기관 자체는 목록에 포함 (빈자리 0/모름으로 표기)
+            if row.get("vacancy_meaningful") != "Y":
+                skipped_no_vacancy_data += 1
+                # 정원 데이터가 없어도 기관 자체는 목록에 포함 (빈자리 0/모름으로 표기)
 
-        nb = nonbenefit_summary.get(sym)
-        nb_min = int(nb["nonbenefit_monthly_min"]) if nb and nb.get("nonbenefit_monthly_min") else 0
-        nb_max = int(nb["nonbenefit_monthly_max"]) if nb and nb.get("nonbenefit_monthly_max") else 0
+            nb = nonbenefit_summary.get(sym)
+            nb_min = int(nb["nonbenefit_monthly_min"]) if nb and nb.get("nonbenefit_monthly_min") else 0
+            nb_max = int(nb["nonbenefit_monthly_max"]) if nb and nb.get("nonbenefit_monthly_max") else 0
 
-        gs = general_status.get(sym)
-        addr = gs["adminAddr"] if gs and gs.get("adminAddr") else ""
-        tel = gs["tel"] if gs and gs.get("tel") else ""
+            gs = general_status.get(sym)
+            addr = gs["adminAddr"] if gs and gs.get("adminAddr") else ""
+            tel = gs["tel"] if gs and gs.get("tel") else ""
 
-        raw_date = nb_dates.get(sym, "")
-        nb_date = f"{raw_date[:4]}.{raw_date[4:6]}" if len(raw_date) >= 6 else ""
+            raw_date = nb_dates.get(sym, "")
+            nb_date = f"{raw_date[:4]}.{raw_date[4:6]}" if len(raw_date) >= 6 else ""
 
-        try:
-            cap = int(row["totPer"])
-        except (ValueError, KeyError):
-            cap = 0
-        try:
-            now = int(row["nowPerSum"])
-        except (ValueError, KeyError):
-            now = 0
-        try:
-            vac = int(row["vacancy"])
-        except (ValueError, KeyError):
-            vac = 0
+            result.append({
+                "sido": sido,
+                "sym": sym,
+                "name": row["adminNm"],
+                "region": region,  # 코드표 기준 이름(같은 시군구의 여러 코드는 한 이름으로 합쳐짐)
+                "type": row["adminPttnCd"],
+                "cap": to_int(row, "totPer"),
+                "now": to_int(row, "nowPerSum"),
+                "vac": to_int(row, "vacancy"),
+                "nbMin": nb_min,
+                "nbMax": nb_max,
+                "addr": addr,
+                "tel": tel,
+                "nbDate": nb_date,
+            })
 
-        result.append({
-            "sym": sym,
-            "name": row["adminNm"],
-            "region": row["regionName"],
-            "type": row["adminPttnCd"],
-            "cap": cap,
-            "now": now,
-            "vac": vac,
-            "nbMin": nb_min,
-            "nbMax": nb_max,
-            "addr": addr,
-            "tel": tel,
-            "nbDate": nb_date,
-        })
+    for sido, codes in unknown_codes.items():
+        print(f"::warning::{regions.SIDO[sido]['short']}: 시군구 코드표에 없는 코드 {sorted(codes)}의 기관을 제외했습니다 — regions.py SIGUNGU에 추가하세요")
 
     site_dir = BASE / "site"
     site_dir.mkdir(exist_ok=True)
     (site_dir / "data.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
     print(f"site/data.json 생성 완료: {len(result)}곳 (정원 데이터 없음 {skipped_no_vacancy_data}곳 포함)")
-    with_addr = sum(1 for d in result if d["addr"])
-    with_nb = sum(1 for d in result if d["nbMin"] or d["nbMax"])
-    print(f"  주소·전화 보유: {with_addr}/{len(result)} ({with_addr*100//len(result)}%)")
-    print(f"  비급여 데이터 보유: {with_nb}/{len(result)} ({with_nb*100//len(result)}%)")
+    for sido in regions.enabled_codes():
+        n = sum(1 for d in result if d["sido"] == sido)
+        if n:
+            print(f"  {regions.SIDO[sido]['short']}: {n}곳, 시군구 {len({d['region'] for d in result if d['sido'] == sido})}개")
+    if result:
+        with_addr = sum(1 for d in result if d["addr"])
+        with_nb = sum(1 for d in result if d["nbMin"] or d["nbMax"])
+        print(f"  주소·전화 보유: {with_addr}/{len(result)} ({with_addr*100//len(result)}%)")
+        print(f"  비급여 데이터 보유: {with_nb}/{len(result)} ({with_nb*100//len(result)}%)")
 
 
 if __name__ == "__main__":

@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-서울 25개 구 장기요양기관 데이터 수집 스크립트 (1단계: 데이터 수집 자동화)
+장기요양기관 데이터 수집 스크립트 — 시도 단위 (서울·경기·인천 …)
 
 - 공공데이터포털 "국민건강보험공단_장기요양기관 검색 서비스" (B550928) 사용
-- 기관목록(검색) → 입소인원 상세조회(정원/현원/빈자리) → 비급여현황 상세조회(식재료비 등)
-- 결과를 지역별 CSV 2종(기관 정보 / 비급여 항목) + 통합 CSV로 저장
+- 기관목록(검색, 시도 코드만으로 시도 전체) → 입소인원 상세조회(정원/현원/빈자리) → 비급여현황 상세조회
+- 사이트가 쓰는 유형(A03 노인요양시설·A04 공동생활가정·B03 주야간보호)만 상세조회한다.
+- 시도 하나를 한 번에 수집해 output/facilities_<시도코드>.csv, output/nonbenefit_<시도코드>.csv로 저장한다.
+  (GitHub Actions에서는 시도별로 병렬 실행하고 병합 job이 합친다: .github/workflows/refresh-data.yml)
 
-실행 전 꼭 채워야 할 것:
-  SERVICE_KEY: 공공데이터포털 마이페이지 > 활용신청 현황에서 발급받은 "일반 인증키(Decoding)"
-  (환경변수 DATA_GO_KR_API_KEY로 넣거나, 아래 SERVICE_KEY에 직접 넣어도 됨)
+사용
+  DATA_GO_KR_API_KEY=... python3 fetch_longterm_care.py --sido 41            # 경기 전체
+  python3 fetch_longterm_care.py --sido 28 --limit 20                        # 인천 20곳만(시험)
+  FETCH_WORKERS=3  동시에 보낼 상세조회 수(기본 3). 서울 1,020곳 직렬 34분 → 3개면 약 12분.
+  NONBENEFIT_MODE=auto|always|never   비급여는 KST 월요일에만 받는다(auto).
 
-엔드포인트/파라미터는 사용자가 직접 올려준 "장기요양기관 시설별 상세조회 서비스 활용가이드.docx"로
-검증 완료:
-  - 검색(기관목록): B550928/searchLtcInsttService02/getLtcInsttSeachList02
-    (이 API 자체는 활용가이드에 명세가 없어 siDoCd/siGunGuCd 파라미터명은 추정치 — 틀리면 PARAMS만 수정)
-  - 상세조회 계열(B550928/getLtcInsttDetailInfoService02/...): 공통으로
-    longTermAdminSym(장기요양기관코드) + adminPttnCd(기관유형코드) 두 개가 필수 파라미터.
-    단, 비급여(getNonBenefitSttusDetailInfoList02)는 longTermAdminSym + pageNo + numOfRows만 필요(adminPttnCd 불필요).
+엔드포인트/파라미터는 "장기요양기관 시설별 상세조회 서비스 활용가이드"로 검증:
+  - 검색(기관목록): B550928/searchLtcInsttService02/getLtcInsttSeachList02 (siDoCd만으로 시도 전체 조회 가능 — 2026-11 확인)
+  - 상세조회 계열(B550928/getLtcInsttDetailInfoService02/...): longTermAdminSym + adminPttnCd 필수.
+    단, 비급여(getNonBenefitSttusDetailInfoList02)는 longTermAdminSym + pageNo + numOfRows만 필요.
 """
 
 import csv
 import os
+import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.request
 import urllib.parse
 import urllib.error
@@ -30,6 +34,8 @@ import http.client
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
+
+import regions
 
 SERVICE_KEY = os.environ.get("DATA_GO_KR_API_KEY", "")  # 공공데이터포털 인증키
 
@@ -39,35 +45,6 @@ NONBENEFIT_API_URL = "https://apis.data.go.kr/B550928/getLtcInsttDetailInfoServi
 
 OUTPUT_DIR = Path(__file__).parent / "output"
 OUTPUT_DIR.mkdir(exist_ok=True)
-
-# 서울 25개 자치구 시군구코드(법정동코드 앞 5자리, 시도코드 2 + 시군구코드 3)
-SEOUL_DISTRICTS = {
-    "종로구": "11110",
-    "중구": "11140",
-    "용산구": "11170",
-    "성동구": "11200",
-    "광진구": "11215",
-    "동대문구": "11230",
-    "중랑구": "11260",
-    "성북구": "11290",
-    "강북구": "11305",
-    "도봉구": "11320",
-    "노원구": "11350",
-    "은평구": "11380",
-    "서대문구": "11410",
-    "마포구": "11440",
-    "양천구": "11470",
-    "강서구": "11500",
-    "구로구": "11530",
-    "금천구": "11545",
-    "영등포구": "11560",
-    "동작구": "11590",
-    "관악구": "11620",
-    "서초구": "11650",
-    "강남구": "11680",
-    "송파구": "11710",
-    "강동구": "11740",
-}
 
 # 빈자리(vacancy) 계산이 의미 있는 시설 유형 (입소형·주야간보호형)
 # A03=노인요양시설, A04=노인요양공동생활가정, B03=주야간보호
@@ -238,67 +215,125 @@ def classify_vacancy(row: dict) -> dict:
     return row
 
 
-def collect_region(region_name: str, region_cd: str, limit: int = None, fetch_nb: bool = True):
-    """기관 정보(빈자리 포함) + 비급여 항목, 두 개의 리스트를 반환한다.
+def fetch_sido_list(si_do: str, page_no: int, rows: int = 100):
+    """기관목록(검색) API 1페이지. 시도 코드(siDoCd)만으로 그 시도 전체가 조회된다."""
+    params = {
+        "serviceKey": SERVICE_KEY,
+        "pageNo": page_no,
+        "numOfRows": rows,
+        "siDoCd": si_do,
+    }
+    root = call_api(LIST_API_URL, params)
+    items = root.findall(".//item")
+    total_count = int(root.findtext(".//totalCount", default="0") or 0)
+    return items, total_count
 
-    상세조회(입소인원·비급여)는 기관마다 1번씩 호출해야 하는 API라 호출 수가 곧 실행 시간이다.
-    서울 전체 약 6,090곳 중 사이트가 쓰는 유형(CAPACITY_RELEVANT_CODES: A03/A04/B03)은
-    약 1,020곳뿐이라, 나머지(방문요양 등 재가서비스)는 목록에서 건너뛰고 상세조회하지 않는다.
-    (전부 조회하던 시절 GitHub Actions에서 5시간 26분 걸려 6시간 작업 제한에 근접했음)
 
-    fetch_nb=False면 비급여 조회를 생략한다(비급여는 거의 바뀌지 않아 주 1회만 받음).
-    """
-    print(f"[{region_name}({region_cd})] 기관목록 수집 중...", flush=True)
-    facility_rows = []
-    nonbenefit_rows = []
-    skipped_other_types = 0
-    page_no = 1
+def list_targets(si_do: str) -> list:
+    """시도의 기관 목록 중 사이트가 쓰는 유형(A03/A04/B03)만 모은다."""
+    targets, page_no, seen = [], 1, 0
     while True:
-        items, total_count = fetch_region_list(region_cd, page_no=page_no)
+        items, total = fetch_sido_list(si_do, page_no)
         if not items:
             break
-        print(f"  {page_no}페이지: {len(items)}건 (전체 {total_count}건 중)", flush=True)
         for item in items:
-            if limit is not None and len(facility_rows) >= limit:
-                print(f"  (테스트 제한 {limit}건 도달 — 중단)", flush=True)
-                return facility_rows, nonbenefit_rows
+            seen += 1
             base = xml_item_to_dict(item)
-            sym = base.get("longTermAdminSym")
-            pttn_cd = base.get("adminPttnCd")
-            name = base.get("adminNm", "")
-            if pttn_cd not in CAPACITY_RELEVANT_CODES:
-                skipped_other_types += 1
-                continue
-            print(f"  [{len(facility_rows) + 1}] {name} ({pttn_cd}) 상세조회 중...", flush=True)
-
-            occ = {}
-            if sym and pttn_cd:
-                time.sleep(REQUEST_INTERVAL_SEC)
-                occ_item = fetch_occupancy(sym, pttn_cd)
-                if occ_item is not None:
-                    occ = xml_item_to_dict(occ_item)
-
-            merged = {**base, **occ}
-            merged["regionName"] = region_name
-            merged = classify_vacancy(merged)
-            facility_rows.append(merged)
-
-            if sym and fetch_nb:
-                time.sleep(REQUEST_INTERVAL_SEC)
-                nb_items = fetch_nonbenefit(sym)
-                for nb in nb_items:
-                    nb["adminNm"] = name
-                    nb["regionName"] = region_name
-                    nonbenefit_rows.append(nb)
-
-        if page_no * 100 >= total_count:
+            if base.get("siDoCd") and base["siDoCd"] != si_do:
+                raise RuntimeError(f"시도 필터가 적용되지 않음: 요청 {si_do}, 응답 {base['siDoCd']}")
+            if base.get("adminPttnCd") in CAPACITY_RELEVANT_CODES and base.get("longTermAdminSym"):
+                targets.append(base)
+        if page_no * 100 >= total:
             break
         page_no += 1
         time.sleep(REQUEST_INTERVAL_SEC)
-    print(
-        f"  -> 기관 {len(facility_rows)}건, 비급여 항목 {len(nonbenefit_rows)}건 수집 완료"
-        f" (대상 외 유형 {skipped_other_types}건 건너뜀)"
-    )
+    print(f"  목록 {seen}건 중 대상 유형 {len(targets)}건 (A03·A04·B03)", flush=True)
+    return targets
+
+
+MAX_DETAIL_FAILURE_RATIO = 0.01  # 상세조회가 재시도 후에도 실패한 기관이 1%를 넘으면 그 시도 수집을 실패로 본다
+
+
+def collect_sido(si_do: str, fetch_nb: bool = True, workers: int = 3, limit: int = None):
+    """한 시도의 기관 정보(빈자리 포함)와 비급여 항목을 반환한다.
+
+    상세조회는 기관마다 1번씩 호출해야 하는 API라 호출 수가 곧 실행 시간이다(약 1.6초/건).
+    workers개를 동시에 보내 시간을 줄인다(API가 느려지면 재시도·백오프로 흡수).
+    """
+    info = regions.SIDO[si_do]
+    print(f"[{info['short']}({si_do})] 기관목록 수집 중...", flush=True)
+    targets = list_targets(si_do)
+    if limit is not None:
+        targets = targets[:limit]
+    # 상세조회가 일시 실패한 기관은 빈자리 정보가 비지 않도록 전날 수집값(저장소의 기존 CSV)을 유지한다.
+    prev_rows = {}
+    prev_path = OUTPUT_DIR / f"facilities_{si_do}.csv"
+    if prev_path.exists():
+        with open(prev_path, newline="", encoding="utf-8-sig") as pf:
+            prev_rows = {(r.get("longTermAdminSym"), r.get("adminPttnCd")): r for r in csv.DictReader(pf)}
+    stop = threading.Event()
+    counter = {"done": 0, "failed": 0, "kept_prev": 0}
+    lock = threading.Lock()
+    unknown_codes = set()
+
+    def work(base: dict):
+        if stop.is_set():
+            return None
+        sym, pttn = base["longTermAdminSym"], base["adminPttnCd"]
+        gungu = base.get("siGunGuCd", "")
+        name = regions.region_name(si_do, gungu)
+        if name is None:
+            with lock:
+                unknown_codes.add(gungu)
+            name = f"{info['short']} 코드{gungu}"
+        occ, failed = {}, False
+        try:
+            time.sleep(REQUEST_INTERVAL_SEC)
+            occ_item = fetch_occupancy(sym, pttn)
+            if occ_item is not None:
+                occ = xml_item_to_dict(occ_item)
+            nb_rows = []
+            if fetch_nb:
+                time.sleep(REQUEST_INTERVAL_SEC)
+                for nb in fetch_nonbenefit(sym):
+                    nb["adminNm"] = base.get("adminNm", "")
+                    nb["regionName"] = name
+                    nb_rows.append(nb)
+        except TrafficExceededError:
+            stop.set()
+            raise
+        except Exception as e:  # noqa: BLE001 — 한 기관의 일시 실패가 시도 전체를 막지 않게(비율 한도는 아래에서 검사)
+            failed, nb_rows = True, []
+            print(f"  [경고] {base.get('adminNm', '')}({sym}) 상세조회 실패: {repr(e)[:120]}", flush=True)
+        prev = prev_rows.get((sym, pttn)) if failed else None
+        if prev is not None:
+            merged = dict(prev)  # 전날 값 유지(이름·지역 등 목록 정보는 최신으로 덮어씀)
+            merged.update({k: v for k, v in base.items() if v not in (None, "")})
+            merged["regionName"] = name
+        else:
+            merged = {**base, **occ}
+            merged["regionName"] = name
+            merged = classify_vacancy(merged)
+        with lock:
+            counter["done"] += 1
+            counter["failed"] += 1 if failed else 0
+            counter["kept_prev"] += 1 if prev is not None else 0
+            if counter["done"] % 100 == 0:
+                print(f"  {counter['done']}/{len(targets)} 상세조회 완료 (실패 {counter['failed']})", flush=True)
+        return merged, nb_rows
+
+    facility_rows, nonbenefit_rows = [], []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        for result in ex.map(work, targets):  # map은 입력 순서를 유지한다
+            if result is None:
+                continue
+            facility_rows.append(result[0])
+            nonbenefit_rows.extend(result[1])
+    if counter["failed"] > max(3, MAX_DETAIL_FAILURE_RATIO * len(targets)):
+        raise RuntimeError(f"상세조회 실패 {counter['failed']}/{len(targets)}곳 — 허용 한도 초과")
+    if unknown_codes:
+        print(f"::warning::시군구 코드표에 없는 코드 {sorted(unknown_codes)} — regions.py SIGUNGU에 추가해야 사이트에 나옴", flush=True)
+    print(f"  -> 기관 {len(facility_rows)}건, 비급여 항목 {len(nonbenefit_rows)}건 수집 완료 (상세조회 실패 {counter['failed']}, 전날 값 유지 {counter['kept_prev']})", flush=True)
     return facility_rows, nonbenefit_rows
 
 
@@ -312,105 +347,57 @@ def save_csv(rows: list, path: Path):
         writer.writerows(rows)
 
 
-def load_csv(path: Path) -> list:
-    if not path.exists():
-        return []
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        return list(csv.DictReader(f))
-
-
-def merge_saved_region_files(suffix: str = "") -> list:
-    """이미 디스크에 저장된 구별 CSV들을 전부 읽어 합친다.
-
-    suffix="" 면 기관 CSV(11320_도봉구.csv)들을, suffix="_nonbenefit" 면
-    비급여 CSV(11320_도봉구_nonbenefit.csv)들을 모은다.
-    """
-    merged = []
-    for region_name, region_cd in SEOUL_DISTRICTS.items():
-        path = OUTPUT_DIR / f"{region_cd}_{region_name}{suffix}.csv"
-        merged.extend(load_csv(path))
-    return merged
-
-
-def should_fetch_nonbenefit() -> bool:
+def should_fetch_nonbenefit(si_do: str) -> bool:
     """비급여를 이번 실행에서 받을지 결정한다.
 
     NONBENEFIT_MODE 환경변수: always / never / auto(기본).
-    auto면 KST 월요일이거나, 아직 비급여 통합 파일이 하나도 없을 때만 받는다.
+    auto면 KST 월요일이거나, 그 시도의 비급여 파일이 아직 없을 때만 받는다.
     """
     mode = os.environ.get("NONBENEFIT_MODE", "auto").strip().lower() or "auto"
     if mode == "always":
         return True
     if mode == "never":
         return False
-    has_existing = any(
-        (OUTPUT_DIR / name).exists()
-        for name in ("seoul_all_nonbenefit_fixed.csv", "seoul_all_nonbenefit.csv")
-    )
-    if not has_existing:
+    if not (OUTPUT_DIR / f"nonbenefit_{si_do}.csv").exists():
         return True
     return datetime.now(timezone(timedelta(hours=9))).weekday() == 0  # 0 = 월요일
 
 
-def main():
-    import sys
-
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
     if not SERVICE_KEY:
-        print(
-            "SERVICE_KEY가 비어 있습니다.\n"
-            "DATA_GO_KR_API_KEY 환경변수로 넣거나 파일 상단 SERVICE_KEY에 직접 넣고 다시 실행해 주세요."
-        )
-        return
+        print("SERVICE_KEY가 비어 있습니다. DATA_GO_KR_API_KEY 환경변수로 넣고 다시 실행해 주세요.")
+        return 1
+    if "--sido" not in argv:
+        print("사용: python3 fetch_longterm_care.py --sido <시도코드> [--limit N]  (예: 41=경기, 28=인천, 11=서울)")
+        return 2
+    si_do = argv[argv.index("--sido") + 1]
+    if si_do not in regions.SIDO:
+        print(f"알 수 없는 시도 코드: {si_do} (regions.py SIDO 참고)")
+        return 2
+    limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else None
+    workers = int(os.environ.get("FETCH_WORKERS", "3"))
 
-    # 테스트 모드: python fetch_longterm_care.py --test
-    # 도봉구 10건만 호출해서, API가 정상 동작하는지(지역 필터·비급여 포함) 빠르게 확인
-    # 전체 검증이 필요하면: python fetch_longterm_care.py --test --full
-    if "--test" in sys.argv:
-        test_limit = None if "--full" in sys.argv else 10
-        facility_rows, nonbenefit_rows = collect_region(
-            "도봉구", SEOUL_DISTRICTS["도봉구"], limit=test_limit
-        )
-        save_csv(facility_rows, OUTPUT_DIR / "test_dobong.csv")
-        save_csv(nonbenefit_rows, OUTPUT_DIR / "test_dobong_nonbenefit.csv")
-        print(f"\n테스트 완료: 기관 {len(facility_rows)}건 -> {OUTPUT_DIR / 'test_dobong.csv'}")
-        print(f"            비급여 {len(nonbenefit_rows)}건 -> {OUTPUT_DIR / 'test_dobong_nonbenefit.csv'}")
-        print("이 파일을 기존에 가지고 계신 dobong.csv / dobong_detail.csv와 건수·값을 비교해 보세요.")
-        print("특히 regionName이 전부 '도봉구'로만 나오는지 확인 — 다른 구 이름이 섞여 있으면 지역 필터가 아직 안 먹는 것.")
-        return
-
-    fetch_nb = should_fetch_nonbenefit()
-    print(f"비급여 조회: {'이번 실행에서 함께 받음' if fetch_nb else '생략(기존 파일 유지, 주 1회 갱신)'}", flush=True)
-
-    # 이미 완료된 구는 건너뛴다 (중간에 트래픽 한도로 중단됐다가 다음날 재실행하는 경우 대비)
-    for region_name, region_cd in SEOUL_DISTRICTS.items():
-        facility_path = OUTPUT_DIR / f"{region_cd}_{region_name}.csv"
-        if facility_path.exists():
-            print(f"[{region_name}({region_cd})] 이미 수집된 파일이 있어 건너뜀 -> {facility_path.name}")
-            continue
-        try:
-            facility_rows, nonbenefit_rows = collect_region(region_name, region_cd, fetch_nb=fetch_nb)
-        except TrafficExceededError:
-            print(
-                f"\n[{region_name}] 처리 중 일일 트래픽 한도(10,000건)를 초과했습니다.\n"
-                "여기까지 수집된 구는 이미 디스크에 저장되어 있으니 안전합니다.\n"
-                "내일 같은 명령으로 다시 실행하면, 이미 끝난 구는 건너뛰고 이어서 수집합니다."
-            )
-            break
-        save_csv(facility_rows, facility_path)
-        if fetch_nb:
-            save_csv(nonbenefit_rows, OUTPUT_DIR / f"{region_cd}_{region_name}_nonbenefit.csv")
-
-    # 통합 파일은 디스크에 저장된 구별 결과를 다시 읽어 합친다 (중간에 중단됐어도 그때까지 결과로 통합본 생성)
-    all_facility_rows = merge_saved_region_files()
-    save_csv(all_facility_rows, OUTPUT_DIR / "seoul_all.csv")
-    print(f"\n지금까지 통합 기관 {len(all_facility_rows)}건 -> {OUTPUT_DIR / 'seoul_all.csv'}")
-    # 비급여를 생략한 실행에서는 통합 비급여 파일을 만들지 않는다(빈 파일로 덮어쓰지 않도록).
-    # 워크플로는 이 파일이 있을 때만 _fixed로 승격하므로, 기존 비급여 데이터가 그대로 유지된다.
+    fetch_nb = should_fetch_nonbenefit(si_do)
+    print(f"비급여 조회: {'이번 실행에서 함께 받음' if fetch_nb else '생략(기존 파일 유지, 주 1회 갱신)'} · 동시 호출 {workers}", flush=True)
+    started = time.time()
+    try:
+        facility_rows, nonbenefit_rows = collect_sido(si_do, fetch_nb=fetch_nb, workers=workers, limit=limit)
+    except TrafficExceededError:
+        print("\n일일 트래픽 한도(오퍼레이션당 10,000건)를 초과했습니다. 아무것도 저장하지 않고 실패 처리합니다(기존 데이터 유지).")
+        return 1
+    if not facility_rows:
+        print("수집된 기관이 0건이라 저장하지 않고 실패 처리합니다.")
+        return 1
+    save_csv(facility_rows, OUTPUT_DIR / f"facilities_{si_do}.csv")
+    print(f"저장: output/facilities_{si_do}.csv ({len(facility_rows)}건)")
+    # 비급여를 생략한 실행에서는 비급여 파일을 만들지 않는다(빈 파일로 덮어쓰지 않도록, 기존 파일 유지).
     if fetch_nb:
-        all_nonbenefit_rows = merge_saved_region_files("_nonbenefit")
-        save_csv(all_nonbenefit_rows, OUTPUT_DIR / "seoul_all_nonbenefit.csv")
-        print(f"지금까지 통합 비급여 {len(all_nonbenefit_rows)}건 -> {OUTPUT_DIR / 'seoul_all_nonbenefit.csv'}")
+        save_csv(nonbenefit_rows, OUTPUT_DIR / f"nonbenefit_{si_do}.csv")
+        print(f"저장: output/nonbenefit_{si_do}.csv ({len(nonbenefit_rows)}건)")
+    print(f"소요 {round((time.time() - started) / 60, 1)}분")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -24,6 +24,7 @@ API가 주는 nonpayTgtAmt(금액)의 "단위"가 항목 종류마다 다르다�
   - 이미용비:         금액 = "1회당" 단가, prodBase 예) "회당 10000원 X 1회/월" → 월 횟수를 곱하면 월 금액.
   - 기타:             단위를 알 수 없음 → 월 1회성 비용으로 가정(보수적으로 가장 단순 처리).
 
+입력: output/nonbenefit_<시도코드>.csv (전 시도)
 출력: output/facility_nonbenefit_monthly.csv
   longTermAdminSym,
   nonbenefit_monthly_min(원), nonbenefit_monthly_max(원),
@@ -68,11 +69,15 @@ def monthly_amount(kind_name: str, amount: int, prod_base: str) -> int:
 
 
 def main():
-    nb_path = OUTPUT_DIR / "seoul_all_nonbenefit_fixed.csv"
-    if not nb_path.exists():
-        nb_path = OUTPUT_DIR / "seoul_all_nonbenefit.csv"  # fetch_longterm_care.py의 기본 출력 파일명
-    with open(nb_path, encoding="utf-8-sig") as f:
-        rows = list(csv.DictReader(f))
+    # 시도별 비급여 원본(nonbenefit_<시도코드>.csv)을 모두 합친다. 비급여는 월요일에만 갱신되므로
+    # 시도마다 파일이 오래된 날짜일 수 있다(그대로 쓴다).
+    nb_paths = sorted(OUTPUT_DIR.glob("nonbenefit_*.csv"))
+    if not nb_paths:
+        raise SystemExit("output/nonbenefit_<시도코드>.csv 가 없습니다. fetch_longterm_care.py를 먼저 실행하세요.")
+    rows = []
+    for nb_path in nb_paths:
+        with open(nb_path, encoding="utf-8-sig") as f:
+            rows.extend(csv.DictReader(f))
 
     by_facility = defaultdict(list)
     for r in rows:

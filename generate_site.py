@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-서울 장기요양기관 비교 사이트 — 정적 사이트 생성기
+장기요양기관 비교 사이트(서울·경기·인천, regions.py의 공개 범위) — 정적 사이트 생성기
 
 site/data.json (1,020개 입소형·주야간보호형 기관) 을 읽어서:
   - dist/index.html            : 메인 진입 페이지 (스무고개 선택기 + 25개 구 링크 디렉토리)
@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 
+import regions as rg
 from guides import get_guides, UPDATED as GUIDES_UPDATED, DISCLAIMER as GUIDE_DISCLAIMER
 
 BASE = Path(__file__).parent
@@ -35,17 +36,10 @@ DIST = BASE / "dist"
 
 SITE_URL = "https://yoyangcompare.com"  # 커스텀 도메인 (끝에 / 붙이지 말 것)
 
-GU_SLUG = {
-    "종로구": "jongno-gu", "중구": "jung-gu", "용산구": "yongsan-gu",
-    "성동구": "seongdong-gu", "광진구": "gwangjin-gu", "동대문구": "dongdaemun-gu",
-    "중랑구": "jungnang-gu", "성북구": "seongbuk-gu", "강북구": "gangbuk-gu",
-    "도봉구": "dobong-gu", "노원구": "nowon-gu", "은평구": "eunpyeong-gu",
-    "서대문구": "seodaemun-gu", "마포구": "mapo-gu", "양천구": "yangcheon-gu",
-    "강서구": "gangseo-gu", "구로구": "guro-gu", "금천구": "geumcheon-gu",
-    "영등포구": "yeongdeungpo-gu", "동작구": "dongjak-gu", "관악구": "gwanak-gu",
-    "서초구": "seocho-gu", "강남구": "gangnam-gu", "송파구": "songpa-gu",
-    "강동구": "gangdong-gu",
-}
+GU_SLUG = rg.SEOUL_SLUG  # 서울 구 페이지 주소(/gu/<slug>/)는 이미 색인돼 바꾸지 않는다
+
+# 공개 범위(예: "서울·경기·인천"). 홈·소개·메타 문구에 쓴다.
+SCOPE = "·".join(rg.SIDO[c]["short"] for c in rg.enabled_codes())
 
 DAILY_RATE = {
     "A03": {"1": 93070, "2": 86340, "3": 81540, "4": 81540, "5": 81540},
@@ -162,10 +156,15 @@ def render_facility_card(d):
     # 주소 문자열에 구 이름이 "들어있는지"만 보면 부산 중구·인천 중구·부산 강서구처럼
     # 서울과 같은 이름의 구가 있는 타 시/도 주소를 놓친다. 그래서 첫 토큰이 서울이고,
     # 구 이름이 독립된 토큰으로 있을 때만 정상으로 본다. (클라이언트 JS도 같은 규칙)
-    tokens = d["addr"].split() if d.get("addr") else []
-    region_mismatch = bool(tokens) and not (tokens[0].startswith("서울") and d["region"] in tokens)
+    # 서울은 구 이름까지, 다른 시도는 시도까지만 본다(시군구 개편·통합으로 주소 표기가 늦게 바뀌는 경우의 오경고 방지).
+    sido = d.get("sido", "11")
+    if sido == "11":
+        in_region = rg.address_in_sido(d.get("addr"), sido) and d["region"] in d["addr"].split()
+    else:
+        in_region = rg.address_in_sido(d.get("addr"), sido)
+    region_mismatch = bool(d.get("addr")) and not in_region
     mismatch_note = (
-        f'<div class="warnbox" style="margin-top:8px;">⚠ 행정구역상 {d["region"]} 소속으로 등록되어 있지만, 실제 주소는 위와 같이 다른 지역이에요. 거리를 꼭 확인하세요.</div>'
+        f'<div class="warnbox" style="margin-top:8px;">⚠ 행정구역상 {rg.display_region(sido, d["region"])} 소속으로 등록되어 있지만, 실제 주소는 위와 같이 다른 지역이에요. 거리를 꼭 확인하세요.</div>'
         if region_mismatch else ""
     )
 
@@ -254,8 +253,10 @@ footer p{margin:0 0 10px;}
 .doc p,.doc li{font-size:14px;}
 .doc ul{padding-left:20px;margin:6px 0;}
 .doc li{margin-bottom:4px;}
+.sido-h{font-size:15px;margin:18px 0 0;}
+.sido-h a{color:var(--ink);}
 .gulist{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin:14px 0 6px;}
-.gulist a{display:block;text-align:center;background:#fff;border:1px solid var(--border);border-radius:10px;padding:10px 6px;font-size:13px;color:var(--ink);text-decoration:none;}
+.gulist a{overflow-wrap:anywhere;display:block;text-align:center;background:#fff;border:1px solid var(--border);border-radius:10px;padding:10px 6px;font-size:13px;color:var(--ink);text-decoration:none;}
 .gulist a:hover{border-color:var(--accent);color:var(--accent);}
 .backlink{display:inline-block;margin:18px 0 0;font-size:13px;color:var(--accent);text-decoration:none;}
 .article h2{font-size:18px;margin:32px 0 10px;}
@@ -374,7 +375,7 @@ def head_meta(title, description, path, extra_head=""):
 <meta property="og:image" content="{img}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="{SITE_NAME} — 서울 요양원·주야간보호 빈자리와 월 비용 비교">
+<meta property="og:image:alt" content="{SITE_NAME} — {SCOPE} 요양원·주야간보호 빈자리와 월 비용 비교">
 <meta name="twitter:card" content="summary_large_image">{verify}{extra_head}"""
 
 
@@ -435,6 +436,7 @@ function calcMonthlyCopay(type, grade, burden, days=30){
 const fmt = n => n.toLocaleString('ko-KR') + '원';
 const esc = s => (s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let DATA = [];
+const SIDO_PREFIX = @SIDO_PREFIX@;
 
 function renderCards(list, gradeEl, burdenEl, vacEl, resultsEl, countEl, gradeWarnEl, sortEl){
   const grade = gradeEl.value, burden = burdenEl.value, vacancyOnly = vacEl.checked;
@@ -491,8 +493,10 @@ function renderCards(list, gradeEl, burdenEl, vacEl, resultsEl, countEl, gradeWa
     const mapHtml = d.addr ? ` <a class="nw" href="https://map.naver.com/p/search/${encodeURIComponent(d.addr)}" target="_blank" rel="noopener">지도</a>` : '';
     const addrLine = d.addr ? `<div class="meta">${esc(d.addr)}${mapHtml}${telHtml}</div>` : `<div class="meta note">주소·전화번호 준비 중 — 기관명으로 검색해 확인해 주세요.</div>`;
     const addrTokens = d.addr ? d.addr.trim().split(/\\s+/) : [];
-    const mismatchNote = (addrTokens.length && !(addrTokens[0].startsWith('서울') && addrTokens.includes(d.region)))
-      ? `<div class="warnbox" style="margin-top:8px;">⚠ 행정구역상 ${esc(d.region)} 소속으로 등록되어 있지만, 실제 주소는 위와 같이 다른 지역이에요. 거리를 꼭 확인하세요.</div>`
+    const sidoOk = addrTokens.length && (SIDO_PREFIX[d.sido || '11'] || []).some(p => addrTokens[0].startsWith(p));
+    const regionOk = (d.sido || '11') !== '11' || addrTokens.includes(d.region);
+    const mismatchNote = (addrTokens.length && !(sidoOk && regionOk))
+      ? `<div class="warnbox" style="margin-top:8px;">⚠ 행정구역상 ${esc(d.sidoShort ? d.sidoShort + ' ' : '')}${esc(d.region)} 소속으로 등록되어 있지만, 실제 주소는 위와 같이 다른 지역이에요. 거리를 꼭 확인하세요.</div>`
       : '';
     card.innerHTML = `
       <div class="card-top">
@@ -510,33 +514,53 @@ function renderCards(list, gradeEl, burdenEl, vacEl, resultsEl, countEl, gradeWa
 """
 
 
+CALC_JS = CALC_JS.replace("@SIDO_PREFIX@", json.dumps({c: list(v["prefixes"]) for c, v in rg.SIDO.items()}, ensure_ascii=False))
+
+
+def regions_in(data, sido):
+    """그 시도 데이터에 실제로 있는 시군구(코드표 순서)."""
+    have = {d["region"] for d in data if d.get("sido", "11") == sido}
+    return [r for r in rg.distinct_regions(sido) if r in have]
+
+
 def render_home(data, generated_at):
-    regions = sorted(set(d["region"] for d in data))
-    gu_links = "\n".join(
-        f'<a href="gu/{GU_SLUG[r]}/">{r}</a>' for r in regions if r in GU_SLUG
-    )
+    sidos = [c for c in rg.enabled_codes() if any(d.get("sido", "11") == c for d in data)]
+    region_map = {c: regions_in(data, c) for c in sidos}
+    n_regions = sum(len(v) for v in region_map.values())
+    sido_options = "".join(f'<option value="{c}">{rg.SIDO[c]["name"]}</option>' for c in sidos)
+    link_groups = []
+    for c in sidos:
+        links = "\n".join(f'<a href="{rg.region_path(c, r)}">{r}</a>' for r in region_map[c])
+        link_groups.append(
+            f'<h3 class="sido-h"><a href="{rg.sido_path(c)}">{rg.SIDO[c]["name"]} 전체 보기</a></h3>\n<div class="gulist">\n{links}\n</div>'
+        )
+    gu_links = "\n".join(link_groups)
+    region_json = json.dumps(region_map, ensure_ascii=False)
 
     html = f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-{head_meta("서울 요양원·주야간보호 비교 — 빈자리·예상 비용 한눈에",
-           "서울 25개 구 노인요양시설·주야간보호센터의 빈자리(매일 업데이트)와 등급·본인부담 유형별 예상 월 비용을 공공데이터 기반으로 바로 계산해 드려요.",
+{head_meta(f"{SCOPE} 요양원·주야간보호 비교 — 빈자리·예상 비용 한눈에",
+           f"{SCOPE} {n_regions}개 시·군·구 노인요양시설·주야간보호센터의 빈자리(매일 업데이트)와 등급·본인부담 유형별 예상 월 비용을 공공데이터 기반으로 바로 계산해 드려요.",
            "")}
 <style>{SHARED_CSS}</style>
 </head>
 <body>
 <div class="wrap">
   {header_html("")}
-  <h1>서울 요양원·주야간보호 비교</h1>
+  <h1>{SCOPE} 요양원·주야간보호 비교</h1>
   <p class="sub">공공데이터포털(국민건강보험공단) 장기요양기관 데이터 기반. 빈자리·예상 비용을 조건별로 바로 계산해 드려요.</p>
   {datestamp_html(generated_at)}
 
   <div id="mainFlow">
     <div class="step">
-      <h2><span class="qmark">1</span>어느 구에서 찾으세요?</h2>
-      <select id="regionSelect"></select>
+      <h2><span class="qmark">1</span>어느 지역에서 찾으세요?</h2>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <select id="sidoSelect" aria-label="시·도">{sido_options}</select>
+        <select id="regionSelect" aria-label="시·군·구"></select>
+      </div>
     </div>
 
     <div class="step">
@@ -589,11 +613,9 @@ def render_home(data, generated_at):
   </div>
 
   <section class="gu-section">
-    <h2 class="page-h2">구별 상세 페이지</h2>
-    <p class="note">구마다 기관 수·빈자리·비용 범위를 정리한 페이지예요.</p>
-    <div class="gulist">
+    <h2 class="page-h2">지역별 상세 페이지</h2>
+    <p class="note">시·군·구마다 기관 수·빈자리·비용 범위를 정리한 페이지예요.</p>
     {gu_links}
-    </div>
   </section>
 
   {guide_links_html("")}
@@ -604,36 +626,40 @@ def render_home(data, generated_at):
 <script>
 {CALC_JS}
 
-function regionsFromData(data){{
-  const set = new Set(data.map(d => d.region));
-  return Array.from(set).sort();
+const REGIONS = {region_json};
+const sidoEl = document.getElementById('sidoSelect');
+const sel = document.getElementById('regionSelect');
+const gradeEl = document.getElementById('gradeSelect');
+const burdenEl = document.getElementById('burdenSelect');
+const vacEl = document.getElementById('vacancyOnly');
+const resultsEl = document.getElementById('results');
+const countEl = document.getElementById('resultCount');
+const gradeWarnEl = document.getElementById('gradeWarn');
+const sortEl = document.getElementById('sortSelect');
+const loaded = {{}};
+
+function fillRegions(){{
+  sel.innerHTML = (REGIONS[sidoEl.value] || []).map(r => `<option value="${{esc(r)}}">${{esc(r)}}</option>`).join('');
 }}
-
-fetch('data.json').then(r => r.json()).then(data => {{
-  DATA = data;
-  const regions = regionsFromData(data);
-  const sel = document.getElementById('regionSelect');
-  sel.innerHTML = regions.map(r => `<option value="${{r}}">${{r}}</option>`).join('');
-
-  const gradeEl = document.getElementById('gradeSelect');
-  const burdenEl = document.getElementById('burdenSelect');
-  const vacEl = document.getElementById('vacancyOnly');
-  const resultsEl = document.getElementById('results');
-  const countEl = document.getElementById('resultCount');
-  const gradeWarnEl = document.getElementById('gradeWarn');
-  const sortEl = document.getElementById('sortSelect');
-
-  function doRender(){{
-    const region = sel.value;
-    const list = DATA.filter(d => d.region === region);
-    renderCards(list, gradeEl, burdenEl, vacEl, resultsEl, countEl, gradeWarnEl, sortEl);
-  }}
-
-  [sel, gradeEl, burdenEl, vacEl, sortEl].forEach(el => el.addEventListener('change', doRender));
-  doRender();
-}}).catch(err => {{
-  document.getElementById('results').innerHTML = '<div class="empty">데이터를 불러오지 못했어요.</div>';
-}});
+function doRender(){{
+  const list = DATA.filter(d => d.region === sel.value);
+  renderCards(list, gradeEl, burdenEl, vacEl, resultsEl, countEl, gradeWarnEl, sortEl);
+}}
+// 시도별 데이터는 처음 고를 때 한 번만 내려받는다(경기처럼 큰 시도를 안 쓰는 방문자는 받지 않음).
+function loadSido(code){{
+  if(loaded[code]) return Promise.resolve(loaded[code]);
+  return fetch('data/' + code + '.json').then(r => r.json()).then(d => (loaded[code] = d));
+}}
+function onSido(){{
+  fillRegions();
+  resultsEl.innerHTML = '<div class="empty">불러오는 중…</div>';
+  loadSido(sidoEl.value).then(d => {{ DATA = d; doRender(); }}).catch(() => {{
+    resultsEl.innerHTML = '<div class="empty">데이터를 불러오지 못했어요.</div>';
+  }});
+}}
+sidoEl.addEventListener('change', onSido);
+[sel, gradeEl, burdenEl, vacEl, sortEl].forEach(el => el.addEventListener('change', doRender));
+onSido();
 </script>
 </body>
 </html>
@@ -641,9 +667,11 @@ fetch('data.json').then(r => r.json()).then(data => {{
     return html
 
 
-def render_district(region, items, generated_at):
+def render_district(sido, region, items, generated_at):
     stats = district_stats(items)
-    slug = GU_SLUG[region]
+    path = rg.region_path(sido, region)
+    label = rg.display_region(sido, region)
+    sido_name = rg.SIDO[sido]["name"]
 
     type_desc = ", ".join(f"{TYPE_LABEL[t]} {c}곳" for t, c in sorted(stats["by_type"].items()))
     cost_line = (
@@ -663,7 +691,7 @@ def render_district(region, items, generated_at):
       <div class="stat">{cost_tile}</div>
     </div>
     <div class="intro">
-      {region}에는 현재 공공데이터포털(국민건강보험공단)에 등록된 노인요양시설·주야간보호기관이
+      {label}에는 현재 공공데이터포털(국민건강보험공단)에 등록된 노인요양시설·주야간보호기관이
       <b>{stats['n']}곳</b> 있고({type_desc}), 이 중 <b>{stats['with_vac']}곳</b>에 지금 빈자리가 있어요.
       {cost_line}
     </div>
@@ -678,15 +706,15 @@ def render_district(region, items, generated_at):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-{head_meta(f"{region} 요양원·주야간보호 비교 — 빈자리 {stats['with_vac']}곳, 예상 비용 바로 계산",
-           f"{region} 노인요양시설·주야간보호센터 {stats['n']}곳의 빈자리(매일 업데이트)와 등급·본인부담 유형별 예상 월 비용. 공공데이터 기반, 소개 수수료 없음.",
-           f"gu/{slug}/")}
+{head_meta(f"{label} 요양원·주야간보호 비교 — 빈자리 {stats['with_vac']}곳, 예상 비용 바로 계산",
+           f"{label} 노인요양시설·주야간보호센터 {stats['n']}곳의 빈자리(매일 업데이트)와 등급·본인부담 유형별 예상 월 비용. 공공데이터 기반, 소개 수수료 없음.",
+           path)}
 <style>{SHARED_CSS}</style>
 </head>
 <body>
 <div class="wrap">
   {header_html("../../")}
-  <h1>{region} 요양원·주야간보호 비교</h1>
+  <h1>{label} 요양원·주야간보호 비교</h1>
   <p class="sub">공공데이터포털(국민건강보험공단) 장기요양기관 데이터 기반. 등급·본인부담 유형을 바꾸면 예상 비용이 바로 다시 계산돼요.</p>
   {datestamp_html(generated_at)}
   {intro}
@@ -721,7 +749,7 @@ def render_district(region, items, generated_at):
   </div>
 
   <div class="result-head">
-    <h2>{region} 기관 목록</h2>
+    <h2>{label} 기관 목록</h2>
     <label class="sortbar"><span class="count" id="resultCount">{stats['n']}곳</span>
         <select id="sortSelect" aria-label="정렬">
           <option value="vac">빈자리 많은 순</option>
@@ -734,7 +762,8 @@ def render_district(region, items, generated_at):
 
   {guide_links_html("../../")}
 
-  <a class="backlink" href="../../">← 다른 구 보기 / 전체 비교로 돌아가기</a>
+  <a class="backlink" href="../../{rg.sido_path(sido)}">← {sido_name}의 다른 지역 보기</a>
+  <a class="backlink" href="../../">← 전체 비교로 돌아가기</a>
 
   {footer_html("../../", generated_at)}
 </div>
@@ -761,6 +790,61 @@ doRender();
 </html>
 """
     return html, data_json
+
+
+def render_sido(sido, data, generated_at):
+    """시도 페이지: 시군구별 실제 집계 표(시군구 페이지로 가는 길목). 시도마다 숫자가 다르다."""
+    items = [d for d in data if d.get("sido", "11") == sido]
+    name = rg.SIDO[sido]["name"]
+    short = rg.SIDO[sido]["short"]
+    stats = district_stats(items)
+    rows = []
+    for r in regions_in(data, sido):
+        sub = [d for d in items if d["region"] == r]
+        st = district_stats(sub)
+        cost = f'{fmt_manwon(st["cost_min"])}~{fmt_manwon(st["cost_max"])}' if st["cost_min"] is not None else "-"
+        rows.append(
+            f'<tr><td><a href="../{rg.region_path(sido, r)}">{r}</a></td><td>{st["n"]}곳</td>'
+            f'<td>{st["with_vac"]}곳</td><td><span class="nw">{cost}</span></td></tr>'
+        )
+    type_desc = ", ".join(f"{TYPE_LABEL[t]} {c}곳" for t, c in sorted(stats["by_type"].items()))
+    n_regions = len(rows)
+    title = f"{short} 요양원·주야간보호 비교 — {n_regions}개 시·군·구, 빈자리 {stats['with_vac']}곳"
+    desc = f"{name} {n_regions}개 시·군·구 노인요양시설·주야간보호센터 {stats['n']}곳의 빈자리(매일 업데이트)와 예상 월 비용을 지역별로 비교해요. 공공데이터 기반, 소개 수수료 없음."
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{head_meta(title, desc, rg.sido_path(sido))}
+<style>{SHARED_CSS}</style>
+</head>
+<body>
+<div class="wrap">
+  {header_html("../")}
+  <h1>{short} 요양원·주야간보호 비교</h1>
+  <p class="sub">{name}의 시·군·구별 기관 수, 빈자리, 예상 월 비용 범위예요. 지역을 눌러 기관 목록과 비용 계산기를 보세요.</p>
+  {datestamp_html(generated_at)}
+  <div class="stats">
+    <div class="stat"><b>{stats['n']}곳</b><span>등록 기관</span></div>
+    <div class="stat"><b>{stats['with_vac']}곳</b><span>빈자리 있음</span></div>
+    <div class="stat"><b>{n_regions}곳</b><span>시·군·구</span></div>
+  </div>
+  <div class="intro">
+    {name}에는 현재 공공데이터포털(국민건강보험공단)에 등록된 노인요양시설·주야간보호기관이 <b>{stats['n']}곳</b> 있고({type_desc}),
+    이 중 <b>{stats['with_vac']}곳</b>에 지금 빈자리가 있어요. 지역마다 기관 수와 비용 범위가 달라서 아래 표에 정리했어요.
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>지역</th><th>기관</th><th>빈자리 있는 곳</th><th>월 예상 비용(1등급·일반)</th></tr></thead>
+    <tbody>{"".join(rows)}</tbody>
+  </table></div>
+  {guide_links_html("../")}
+  <a class="backlink" href="../">← 전체 비교로 돌아가기</a>
+  {footer_html("../", generated_at)}
+</div>
+</body>
+</html>
+"""
 
 
 def _tx(text, root):
@@ -892,7 +976,7 @@ def about_body():
         if CONTACT_EMAIL else "문의 메일 주소를 준비하고 있어요. 곧 이곳에 안내할게요."
     )
     return f"""
-  <p>{SITE_NAME}는 서울 25개 구의 노인요양시설(요양원)·노인요양공동생활가정·주야간보호센터를 한곳에서 비교할 수 있게 만든 사이트예요. 부모님 모실 곳을 찾을 때 "지금 자리가 있는지", "한 달에 얼마나 드는지"를 기관마다 전화로 묻지 않아도 먼저 가늠해 볼 수 있도록 하는 게 목표예요.</p>
+  <p>{SITE_NAME}는 {SCOPE}의 노인요양시설(요양원)·노인요양공동생활가정·주야간보호센터를 한곳에서 비교할 수 있게 만든 사이트예요. 부모님 모실 곳을 찾을 때 "지금 자리가 있는지", "한 달에 얼마나 드는지"를 기관마다 전화로 묻지 않아도 먼저 가늠해 볼 수 있도록 하는 게 목표예요.</p>
 
   <h2>데이터는 어디서 오나요?</h2>
   <p>국민건강보험공단이 공공데이터포털(data.go.kr)에 공개한 <b>장기요양기관 검색 서비스</b> 데이터를 사용해요. 기관 목록, 정원·현원, 주소·전화번호, 기관이 공시한 비급여 비용을 <b>매일 새벽 자동으로 다시 받아와</b> 사이트에 반영해요.</p>
@@ -908,7 +992,7 @@ def about_body():
   <ul>
     <li><b>빈자리</b>는 공단에 등록된 정원과 현원의 차이예요. 기관이 입소·퇴소를 입력하는 시점에 따라 실제와 며칠 차이가 날 수 있어요.</li>
     <li><b>치매·와상·콧줄 등 상태별 수용 여부</b>는 공공데이터에 없어요. 반드시 기관에 직접 확인해 주세요.</li>
-    <li>일부 기관은 행정상 서울 소속이지만 실제 위치는 경기·강원 등에 있어요. 이런 곳은 카드에 경고로 표시해요.</li>
+    <li>일부 기관은 행정상 등록된 지역과 실제 위치가 달라요(예: 서울시립 시설이 경기·강원에 있는 경우). 이런 곳은 카드에 경고로 표시해요.</li>
     <li>실제 청구액은 기관·이용시간·추가 서비스에 따라 달라요. 정확한 금액은 기관이나 국민건강보험공단(1577-1000)에 확인해 주세요.</li>
   </ul>
 
@@ -970,33 +1054,42 @@ PRIVACY_EFFECTIVE_DATE = "2026-11-27"
 
 
 def build():
+    global SCOPE
     data = load_data()
+    # 공개 범위 문구는 실제 데이터가 있는 시도만(아직 수집 전인 시도를 앞서 내세우지 않는다)
+    present = [c for c in rg.enabled_codes() if any(d.get("sido", "11") == c for d in data)]
+    SCOPE = "·".join(rg.SIDO[c]["short"] for c in present)
     generated_at = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
 
     DIST.mkdir(exist_ok=True)
     shutil.copyfile(BASE / "assets" / OG_IMAGE, DIST / OG_IMAGE)
-    (DIST / "data.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     (DIST / "index.html").write_text(render_home(data, generated_at), encoding="utf-8")
 
-    by_region = {}
-    for d in data:
-        by_region.setdefault(d["region"], []).append(d)
-
-    gu_dir = DIST / "gu"
-    gu_dir.mkdir(exist_ok=True)
-
+    # 홈의 지역 선택기가 시도별로 내려받는 데이터
+    (DIST / "data").mkdir(exist_ok=True)
     sitemap_urls = [f"{SITE_URL}/"]
-    for region, items in by_region.items():
-        if region not in GU_SLUG:
-            print(f"  [경고] 슬러그 매핑 없는 구: {region} ({len(items)}곳) — 건너뜀")
+    n_pages = 0
+    for sido in rg.enabled_codes():
+        items = [d for d in data if d.get("sido", "11") == sido]
+        if not items:
             continue
-        slug = GU_SLUG[region]
-        page_dir = gu_dir / slug
-        page_dir.mkdir(parents=True, exist_ok=True)
-        html, data_json = render_district(region, items, generated_at)
-        (page_dir / "index.html").write_text(html, encoding="utf-8")
-        (page_dir / "data.json").write_text(data_json, encoding="utf-8")
-        sitemap_urls.append(f"{SITE_URL}/gu/{slug}/")
+        (DIST / "data" / f"{sido}.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+        sdir = DIST / rg.sido_path(sido)
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "index.html").write_text(render_sido(sido, data, generated_at), encoding="utf-8")
+        sitemap_urls.append(f"{SITE_URL}/{rg.sido_path(sido)}")
+        for region in regions_in(data, sido):
+            sub = [d for d in items if d["region"] == region]
+            page_dir = DIST / rg.region_path(sido, region)
+            page_dir.mkdir(parents=True, exist_ok=True)
+            html, data_json = render_district(sido, region, sub, generated_at)
+            (page_dir / "index.html").write_text(html, encoding="utf-8")
+            (page_dir / "data.json").write_text(data_json, encoding="utf-8")
+            sitemap_urls.append(f"{SITE_URL}/{rg.region_path(sido, region)}")
+            n_pages += 1
+        known = set(rg.distinct_regions(sido))
+        for r in sorted({d["region"] for d in items} - known):
+            print(f"  [경고] 코드표에 없는 지역: {rg.SIDO[sido]['short']} {r} — 건너뜀")
 
     for path, title, desc, body in (
         ("about/", "사이트 소개", f"{SITE_NAME}의 데이터 출처, 비용 계산 방식, 알아 두실 한계와 문의 방법을 안내해요.", about_body()),
@@ -1024,7 +1117,7 @@ def build():
     (DIST / "sitemap.xml").write_text(sitemap, encoding="utf-8")
     (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n", encoding="utf-8")
 
-    print(f"생성 완료: {DIST} (구 페이지 {len(by_region)}개 + 홈 + 소개·개인정보처리방침·가이드 {len(GUIDES)}편, sitemap {len(sitemap_urls)}개 URL)")
+    print(f"생성 완료: {DIST} (시·군·구 페이지 {n_pages}개 + 시도 페이지 + 홈 + 소개·개인정보처리방침·가이드 {len(GUIDES)}편, sitemap {len(sitemap_urls)}개 URL)")
     print(f"  데이터 기준일: {generated_at}")
 
 
