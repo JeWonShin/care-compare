@@ -9,6 +9,7 @@
 
 | 날짜 | 유형 | 제목 | 범용 |
 |---|---|---|---|
+| 2026-11-29 | 장애 | [갱신 중 main에 다른 커밋이 올라오면 푸시 거부](2026-11-29-refresh-push-rejected.md) | 예 |
 | 2026-11-29 | 결정 | [검색엔진 등록(구글 DNS, 네이버 meta)](2026-11-29-search-engine-registration.md) | 예 |
 | 2026-11-29 | 결정 | [문의 채널 개설(Email Routing)](2026-11-29-contact-email-routing.md) | 예 |
 | 2026-11-29 | 개선 | ["실시간" 과장 수정, 공유 미리보기(OG) 추가](2026-11-29-honest-freshness-and-og-tags.md) | 예 |
