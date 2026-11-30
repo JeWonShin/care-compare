@@ -268,6 +268,16 @@ footer p{margin:0 0 10px;}
 .tbl table{border-collapse:collapse;width:100%;font-size:14px;}
 .tbl th,.tbl td{border:1px solid var(--border);padding:8px 8px;text-align:left;vertical-align:top;font-size:13.5px;}
 .tbl th{background:var(--accent-soft);}
+.regtbl{border:1px solid var(--border);border-radius:12px;overflow:hidden;}
+.regtbl table{border-collapse:separate;border-spacing:0;}
+.regtbl th,.regtbl td{border:0;border-bottom:1px solid var(--border);padding:11px 10px;}
+.regtbl tbody tr:last-child td{border-bottom:0;}
+.regtbl td:first-child{font-weight:600;}
+@media (min-width:360px){.regtbl td:first-child{white-space:nowrap;}}
+.regtbl th,.regtbl td{padding:11px 8px;}
+.regtbl a{color:var(--accent);text-decoration:none;}
+.regtbl a::after{content:" ›";color:#9ca3af;font-weight:400;}
+.regtbl tbody tr:hover{background:var(--accent-soft);}
 .cta{background:var(--accent-soft);border-radius:12px;padding:16px 18px;margin:24px 0;}
 .cta p{margin:0 0 10px;}
 .cta a{display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:9px 18px;font-size:15px;text-decoration:none;}
@@ -834,7 +844,7 @@ def render_sido(sido, data, generated_at):
     {name}에는 현재 공공데이터포털(국민건강보험공단)에 등록된 노인요양시설·주야간보호기관이 <b>{stats['n']}곳</b> 있고({type_desc}),
     이 중 <b>{stats['with_vac']}곳</b>에 지금 빈자리가 있어요. 지역마다 기관 수와 비용 범위가 달라서 아래 표에 정리했어요.
   </div>
-  <div class="tbl"><table>
+  <div class="tbl regtbl"><table>
     <thead><tr><th>지역</th><th>기관</th><th>빈자리 있는 곳</th><th>월 예상 비용(1등급·일반)</th></tr></thead>
     <tbody>{"".join(rows)}</tbody>
   </table></div>
