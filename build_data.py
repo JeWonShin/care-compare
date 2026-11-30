@@ -28,6 +28,10 @@ import regions
 BASE = Path(__file__).parent
 OUT = BASE / "output"
 TARGET_TYPES = {"A03", "A04", "B03"}
+# 기관이 단위를 잘못 입력한 것으로 보이는 비정상 비급여(예: 월 15.8억원, 11억원)를 걸러내는 상한.
+# 2026-11 실데이터의 99번째 백분위가 월 약 336만원이라, 1,000만원을 넘으면 입력 오류로 보고
+# "정보 없음(기관 문의)"으로 처리한다(잘못된 금액을 사이트에 그대로 싣지 않는다).
+NB_MAX_PLAUSIBLE = 10_000_000
 
 
 def read_csv(path):
@@ -73,6 +77,7 @@ def build():
     skipped_no_vacancy_data = 0
     unknown_codes = {}
     seen_keys = set()
+    implausible = []
     for sido in regions.enabled_codes():  # 공개 순서(서울, 경기, 인천 …)대로
         if sido not in fac_files:
             continue
@@ -97,6 +102,10 @@ def build():
             nb_min = int(nb["nonbenefit_monthly_min"]) if nb and nb.get("nonbenefit_monthly_min") else 0
             nb_max = int(nb["nonbenefit_monthly_max"]) if nb and nb.get("nonbenefit_monthly_max") else 0
 
+            if nb_max > NB_MAX_PLAUSIBLE:
+                implausible.append((regions.SIDO[sido]["short"], row["adminNm"], nb_min, nb_max))
+                nb_min = nb_max = 0
+
             gs = general_status.get(sym)
             addr = gs["adminAddr"] if gs and gs.get("adminAddr") else ""
             tel = gs["tel"] if gs and gs.get("tel") else ""
@@ -120,6 +129,8 @@ def build():
                 "nbDate": nb_date,
             })
 
+    for sido_short, nm, lo, hi in implausible:
+        print(f"::warning::비정상 비급여 금액 제외(정보 없음 처리): {sido_short} {nm} 월 {lo:,}~{hi:,}원 — 기관 입력 오류로 추정")
     for sido, codes in unknown_codes.items():
         print(f"::warning::{regions.SIDO[sido]['short']}: 시군구 코드표에 없는 코드 {sorted(codes)}의 기관을 제외했습니다 — regions.py SIGUNGU에 추가하세요")
 
