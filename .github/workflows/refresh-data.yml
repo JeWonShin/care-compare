@@ -44,6 +44,9 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
+      # 공공 API에는 초당 요청 제한이 있다. 시도를 동시에 돌리면(3곳×3스레드) 제한에 걸려 실패했으므로
+      # 한 번에 한 시도씩 돌린다(총 약 2시간, 작업 제한 150분은 시도별 작업마다 따로 적용).
+      max-parallel: 1
       matrix:
         sido: ${{ fromJSON(needs.plan.outputs.sido) }}
     steps:

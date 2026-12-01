@@ -14,8 +14,10 @@
 """
 
 import csv
+import io
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 import urllib.request
@@ -52,12 +54,43 @@ RETRY_BASE_SEC = 2
 REQUEST_TIMEOUT_SEC = 30
 
 
+# 초당 요청 제한(LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND_EXCEEDS_ERROR, HTTP 429)을 넘지 않도록
+# 이 프로세스의 모든 스레드가 공유하는 최소 호출 간격을 둔다. 그래도 걸리면 길게 쉬었다가 다시 시도한다.
+# (2026-12-01: 시도 3곳×3스레드를 동시에 돌리다 이 한도에 걸려 전체 갱신이 실패했다. 일일 한도와는 다른 오류.)
+MIN_CALL_GAP_SEC = 0.4
+RATE_LIMIT_WAITS = (5, 10, 20, 40, 60)
+_throttle_lock = threading.Lock()
+_next_call_at = 0.0
+
+
+def _throttle():
+    global _next_call_at
+    with _throttle_lock:
+        now = time.monotonic()
+        wait = _next_call_at - now
+        _next_call_at = max(now, _next_call_at) + MIN_CALL_GAP_SEC
+    if wait > 0:
+        time.sleep(wait)
+
+
 def _urlopen_with_retry(req):
+    rate_tries = 0
     for attempt in range(1, RETRY_ATTEMPTS + 1):
+        _throttle()
         try:
             with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SEC) as resp:
                 return resp.read()
         except urllib.error.HTTPError as e:
+            if e.code == 429:
+                body = e.read()
+                if b"PER_SECOND" in body and rate_tries < len(RATE_LIMIT_WAITS):
+                    wait = RATE_LIMIT_WAITS[rate_tries]
+                    rate_tries += 1
+                    print(f"  [초당 한도 초과 {rate_tries}/{len(RATE_LIMIT_WAITS)}] {wait}초 쉬고 다시 시도", flush=True)
+                    time.sleep(wait)
+                    continue
+                # 일일 한도 등 다른 429: 호출부가 본문을 읽을 수 있게 본문을 되살려 다시 던진다
+                raise urllib.error.HTTPError(e.url, e.code, e.msg, e.hdrs, io.BytesIO(body))
             if e.code < 500 or attempt == RETRY_ATTEMPTS:
                 raise
             reason = f"HTTP {e.code}"
@@ -68,6 +101,7 @@ def _urlopen_with_retry(req):
         wait = RETRY_BASE_SEC * 2 ** (attempt - 1)
         print(f"  [재시도 {attempt}/{RETRY_ATTEMPTS - 1}] {reason} — {wait}초 후 다시 시도", flush=True)
         time.sleep(wait)
+
 
 def call_api(params: dict) -> ET.Element:
     query = urllib.parse.urlencode(params, safe=",")
