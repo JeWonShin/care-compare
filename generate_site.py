@@ -682,6 +682,11 @@ def render_district(sido, region, items, generated_at):
     path = rg.region_path(sido, region)
     label = rg.display_region(sido, region)
     sido_name = rg.SIDO[sido]["name"]
+    alias = rg.alias_of(sido, region)
+    city = rg.city_of(sido, region)
+    title_label = f"{label}({alias})" if alias else label
+    alias_note = f" {region}은 흔히 '{alias}'로 불리는 지역이에요." if alias else ""
+    city_back = (f'<a class="backlink" href="../../{rg.region_path(sido, city)}">← {city} 전체 보기</a>\n  ' if city else "")
 
     type_desc = ", ".join(f"{TYPE_LABEL[t]} {c}곳" for t, c in sorted(stats["by_type"].items()))
     cost_line = (
@@ -703,7 +708,7 @@ def render_district(sido, region, items, generated_at):
     <div class="intro">
       {label}에는 현재 공공데이터포털(국민건강보험공단)에 등록된 노인요양시설·주야간보호기관이
       <b>{stats['n']}곳</b> 있고({type_desc}), 이 중 <b>{stats['with_vac']}곳</b>에 지금 빈자리가 있어요.
-      {cost_line}
+      {cost_line}{alias_note}
     </div>
     """
 
@@ -716,8 +721,8 @@ def render_district(sido, region, items, generated_at):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-{head_meta(f"{label} 요양원·주야간보호 비교 — 빈자리 {stats['with_vac']}곳, 예상 비용 바로 계산",
-           f"{label} 노인요양시설·주야간보호센터 {stats['n']}곳의 빈자리(매일 업데이트)와 등급·본인부담 유형별 예상 월 비용. 공공데이터 기반, 소개 수수료 없음.",
+{head_meta(f"{title_label} 요양원·주야간보호 비교 — 빈자리 {stats['with_vac']}곳, 예상 비용 바로 계산",
+           f"{title_label} 노인요양시설·주야간보호센터 {stats['n']}곳의 빈자리(매일 업데이트)와 등급·본인부담 유형별 예상 월 비용. 공공데이터 기반, 소개 수수료 없음.",
            path)}
 <style>{SHARED_CSS}</style>
 </head>
@@ -772,7 +777,7 @@ def render_district(sido, region, items, generated_at):
 
   {guide_links_html("../../")}
 
-  <a class="backlink" href="../../{rg.sido_path(sido)}">← {sido_name}의 다른 지역 보기</a>
+  {city_back}<a class="backlink" href="../../{rg.sido_path(sido)}">← {sido_name}의 다른 지역 보기</a>
   <a class="backlink" href="../../">← 전체 비교로 돌아가기</a>
 
   {footer_html("../../", generated_at)}
@@ -802,21 +807,84 @@ doRender();
     return html, data_json
 
 
+def _region_rows(sido, items, regions, up):
+    """시군구별 집계 표의 행(시도 페이지·시 단위 페이지 공용). up은 그 페이지에서 사이트 루트까지의 상대경로."""
+    rows = []
+    for r in regions:
+        st = district_stats([d for d in items if d["region"] == r])
+        cost = f'{fmt_manwon(st["cost_min"])}~{fmt_manwon(st["cost_max"])}' if st["cost_min"] is not None else "-"
+        rows.append(
+            f'<tr><td><a href="{up}{rg.region_path(sido, r)}">{r}</a></td><td>{st["n"]}곳</td>'
+            f'<td>{st["with_vac"]}곳</td><td><span class="nw">{cost}</span></td></tr>'
+        )
+    return rows
+
+
+def render_city(sido, city, data, generated_at):
+    """시 단위 안내 페이지(예: 용인시 → 처인·기흥·수지구). 구별 실제 집계 표만 두고 기관 카드는 구 페이지에 맡겨
+    같은 내용이 중복되지 않게 한다. 검색어 "용인 요양원"처럼 시 이름으로 오는 사람을 구 페이지로 안내한다."""
+    regs = [r for r in rg.city_groups(sido)[city] if any(d["region"] == r for d in data if d.get("sido", "11") == sido)]
+    items = [d for d in data if d.get("sido", "11") == sido and d["region"] in regs]
+    stats = district_stats(items)
+    short = rg.SIDO[sido]["short"]
+    rows = _region_rows(sido, items, regs, "../../")
+    names = "·".join(r.split()[1] for r in regs)
+    type_desc = ", ".join(f"{TYPE_LABEL[t]} {c}곳" for t, c in sorted(stats["by_type"].items()))
+    cost_line = (
+        f'1등급·일반대상자 기준 예상 월 총비용은 구에 따라 약 {fmt_won(stats["cost_min"])} ~ {fmt_won(stats["cost_max"])} 사이로 나타나요.'
+        if stats["cost_min"] is not None else ""
+    )
+    title = f"{short} {city} 요양원·주야간보호 비교 — {len(regs)}개 구, 빈자리 {stats['with_vac']}곳"
+    desc = f"{short} {city}({names}) 노인요양시설·주야간보호센터 {stats['n']}곳의 빈자리(매일 업데이트)와 예상 월 비용을 구별로 비교해요. 공공데이터 기반, 소개 수수료 없음."
+    path = rg.region_path(sido, city)
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{head_meta(title, desc, path)}
+<style>{SHARED_CSS}</style>
+</head>
+<body>
+<div class="wrap">
+  {header_html("../../")}
+  <h1>{short} {city} 요양원·주야간보호 비교</h1>
+  <p class="sub">{city}는 {names}로 나뉘어 있어서 구별로 기관 수, 빈자리, 예상 월 비용 범위를 정리했어요. 구를 눌러 기관 목록과 비용 계산기를 보세요.</p>
+  {datestamp_html(generated_at)}
+  <div class="stats">
+    <div class="stat"><b>{stats['n']}곳</b><span>등록 기관</span></div>
+    <div class="stat"><b>{stats['with_vac']}곳</b><span>빈자리 있음</span></div>
+    <div class="stat"><b>{len(regs)}곳</b><span>구</span></div>
+  </div>
+  <div class="intro">
+    {city}에는 현재 공공데이터포털(국민건강보험공단)에 등록된 노인요양시설·주야간보호기관이 <b>{stats['n']}곳</b> 있고({type_desc}),
+    이 중 <b>{stats['with_vac']}곳</b>에 지금 빈자리가 있어요. {cost_line}
+  </div>
+  <div class="tbl regtbl"><table>
+    <thead><tr><th>구</th><th>기관</th><th>빈자리 있는 곳</th><th>월 예상 비용(1등급·일반)</th></tr></thead>
+    <tbody>{"".join(rows)}</tbody>
+  </table></div>
+  {guide_links_html("../../")}
+  <a class="backlink" href="../../{rg.sido_path(sido)}">← {rg.SIDO[sido]['name']}의 다른 지역 보기</a>
+  <a class="backlink" href="../../">← 전체 비교로 돌아가기</a>
+  {footer_html("../../", generated_at)}
+</div>
+</body>
+</html>
+"""
+
+
 def render_sido(sido, data, generated_at):
     """시도 페이지: 시군구별 실제 집계 표(시군구 페이지로 가는 길목). 시도마다 숫자가 다르다."""
     items = [d for d in data if d.get("sido", "11") == sido]
     name = rg.SIDO[sido]["name"]
     short = rg.SIDO[sido]["short"]
     stats = district_stats(items)
-    rows = []
-    for r in regions_in(data, sido):
-        sub = [d for d in items if d["region"] == r]
-        st = district_stats(sub)
-        cost = f'{fmt_manwon(st["cost_min"])}~{fmt_manwon(st["cost_max"])}' if st["cost_min"] is not None else "-"
-        rows.append(
-            f'<tr><td><a href="../{rg.region_path(sido, r)}">{r}</a></td><td>{st["n"]}곳</td>'
-            f'<td>{st["with_vac"]}곳</td><td><span class="nw">{cost}</span></td></tr>'
-        )
+    rows = _region_rows(sido, items, regions_in(data, sido), "../")
+    city_links = "".join(
+        f'<a href="../{rg.region_path(sido, c)}">{c}</a>' for c in rg.city_groups(sido) if any(d["region"] in rs for d in items for rs in [rg.city_groups(sido)[c]])
+    )
+    city_block = (f'<div class="step"><h2>시 단위로 보기</h2><div class="gulist">{city_links}</div></div>' if city_links else "")
     type_desc = ", ".join(f"{TYPE_LABEL[t]} {c}곳" for t, c in sorted(stats["by_type"].items()))
     n_regions = len(rows)
     title = f"{short} 요양원·주야간보호 비교 — {n_regions}개 시·군·구, 빈자리 {stats['with_vac']}곳"
@@ -848,6 +916,7 @@ def render_sido(sido, data, generated_at):
     <thead><tr><th>지역</th><th>기관</th><th>빈자리 있는 곳</th><th>월 예상 비용(1등급·일반)</th></tr></thead>
     <tbody>{"".join(rows)}</tbody>
   </table></div>
+  {city_block}
   {guide_links_html("../")}
   <a class="backlink" href="../">← 전체 비교로 돌아가기</a>
   {footer_html("../", generated_at)}
@@ -1097,6 +1166,13 @@ def build():
             (page_dir / "data.json").write_text(data_json, encoding="utf-8")
             sitemap_urls.append(f"{SITE_URL}/{rg.region_path(sido, region)}")
             n_pages += 1
+        for city in rg.city_groups(sido):
+            if not any(d["region"] in rg.city_groups(sido)[city] for d in items):
+                continue
+            cdir = DIST / rg.region_path(sido, city)
+            cdir.mkdir(parents=True, exist_ok=True)
+            (cdir / "index.html").write_text(render_city(sido, city, data, generated_at), encoding="utf-8")
+            sitemap_urls.append(f"{SITE_URL}/{rg.region_path(sido, city)}")
         known = set(rg.distinct_regions(sido))
         for r in sorted({d["region"] for d in items} - known):
             print(f"  [경고] 코드표에 없는 지역: {rg.SIDO[sido]['short']} {r} — 건너뜀")

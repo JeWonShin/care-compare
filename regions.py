@@ -161,6 +161,41 @@ def region_path(sido, name):
     return f"gu/{slug}/" if sido == "11" else f"{SIDO[sido]['slug']}/{slug}/"
 
 
+# ---- 시 단위 묶음·통칭 -----------------------------------------------------------------------
+# 사람들은 "용인 요양원"처럼 시 이름으로 검색하는데, 데이터 단위는 구(용인시 처인구…)라 시 이름만으로는
+# 맞는 페이지가 없었다. 구가 둘 이상인 시는 시 단위 안내 페이지(구별 집계 표)를 따로 만든다.
+# 통칭은 행정 명칭에 없는 흔한 이름(일산 등)을 제목·소개에 한 번 덧붙이는 용도. 틀리면 안 되므로
+# 행정구역과 확실히 일치하는 것만 둔다.
+ALIASES = {
+    ("41", "고양시 일산동구"): "일산",
+    ("41", "고양시 일산서구"): "일산",
+    ("41", "성남시 분당구"): "분당",
+}
+
+
+def alias_of(sido, region):
+    return ALIASES.get((sido, region))
+
+
+def city_groups(sido):
+    """{시 이름: [구가 붙은 시군구 이름…]} — 같은 시 아래 구가 2개 이상인 경우만. 서울은 해당 없음."""
+    if sido == "11":
+        return {}
+    groups = {}
+    for name in distinct_regions(sido):
+        parts = name.split()
+        if len(parts) == 2 and parts[0].endswith("시") and parts[1].endswith("구"):
+            groups.setdefault(parts[0], []).append(name)
+    return {c: rs for c, rs in groups.items() if len(rs) >= 2 and c not in distinct_regions(sido)}
+
+
+def city_of(sido, region):
+    for c, rs in city_groups(sido).items():
+        if region in rs:
+            return c
+    return None
+
+
 def sido_path(sido):
     return f"{SIDO[sido]['slug']}/"
 
